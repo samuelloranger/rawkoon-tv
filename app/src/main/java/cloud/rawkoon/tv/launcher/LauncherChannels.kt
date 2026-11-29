@@ -105,7 +105,7 @@ class LauncherChannels(context: Context) {
         withContext(Dispatchers.IO) {
             // Removed while its rows were being fetched: forget() already took them down, don't put them back
             val store = (context as? App)?.profiles
-            if (store != null && !shouldPublish(store.get(profile.id) != null)) return@withContext
+            if (store != null && store.get(profile.id) == null) return@withContext
             // A PIN protects the profile's titles: they stay off the launcher, and what was published is taken down
             if (profile.hasPin) {
                 clear()
@@ -147,8 +147,8 @@ class LauncherChannels(context: Context) {
         val now = System.currentTimeMillis()
         // Launchers sort by last engagement, newest first: the real last play, else stepped back from now in the server's order
         val specIndex = specs.withIndex().associate { (i, spec) -> spec.itemId to (i to spec) }
-        fun values(itemId: String, existing: Long?) = specIndex[itemId]?.let { (i, spec) ->
-            watchNextValues(spec, WatchNextEngagement.of(spec.lastPlayedMs, existing, now, i))
+        fun values(itemId: String, stored: Long?) = specIndex[itemId]?.let { (i, spec) ->
+            watchNextValues(spec, WatchNextEngagement.of(spec.lastPlayedMs, stored, now, i))
         }
         val engagementOf = existing.associate { it.rowId to it.engagement }
         diff.remove.forEach { resolver.delete(TvContract.buildWatchNextProgramUri(it), null, null) }

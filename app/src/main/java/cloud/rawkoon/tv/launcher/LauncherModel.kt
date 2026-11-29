@@ -152,17 +152,15 @@ object WatchNextEngagement {
 
     /**
      * [lastPlayedMs] when known (never in the future); else the [existing] value of a row already
-     * published, so a sync never lifts it; else (a new row) [now] stepped back by [index], which keeps the server's order.
+     * published (never in the future either), so a sync never lifts it; else (a new row) [now] stepped back by [index], which keeps the server's order.
      */
     fun of(lastPlayedMs: Long?, existing: Long?, now: Long, index: Int): Long =
-        lastPlayedMs?.takeIf { it in 1..now } ?: existing?.takeIf { it > 0 } ?: (now - index * STEP_MS)
+        lastPlayedMs?.takeIf { it in 1..now } ?: existing?.takeIf { it in 1..now } ?: (now - index * STEP_MS)
 }
 
 /** Whether a refused session of [profileId] may take the published rows down: not when another profile's rows are there. */
 fun mayClearFor(published: String?, profileId: String) = published == null || published == profileId
 
-/** A sync of a profile that is gone from the store (removed while its rows were being fetched) publishes nothing. */
-fun shouldPublish(profileStillExists: Boolean) = profileStillExists
 
 /** Whether the rows published for [published] go when [removed] is deleted: only that profile's own. */
 fun forgetsOnRemove(published: String?, removed: String) = published != null && published == removed

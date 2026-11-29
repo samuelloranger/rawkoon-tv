@@ -60,8 +60,9 @@ class WatchNextRulesTest {
     }
 
     @Test
-    fun `an existing engagement of zero is replaced by stepping`() {
+    fun `an existing engagement of zero or in the future is replaced by stepping`() {
         assertEquals(100_000L, WatchNextEngagement.of(null, 0L, 100_000L, 0))
+        assertEquals(100_000L, WatchNextEngagement.of(null, 500_000L, 100_000L, 0))
     }
 
     @Test
@@ -74,11 +75,5 @@ class WatchNextRulesTest {
         assertTrue(mayClearFor("a", "a"))
         assertTrue(mayClearFor(null, "a"))
         assertFalse(mayClearFor("b", "a"))
-    }
-
-    @Test
-    fun `a profile gone from the store publishes nothing`() {
-        assertTrue(shouldPublish(true))
-        assertFalse(shouldPublish(false))
     }
 }
