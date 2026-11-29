@@ -59,9 +59,30 @@ class LauncherChannels(context: Context) {
     suspend fun syncLastUsed(profile: Profile?) {
         profile ?: return
         quietly {
-            val rows = JellyfinSession(context, profile).homeRows()
+            val rows = try {
+                JellyfinSession(context, profile).homeRows()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // A refused session never recovers by itself: take the stale rows down; other failures retry next round
+                if (e.isAuthFailure()) mutex.withLock { withContext(Dispatchers.IO) { clear() } }
+                throw e
+            }
             // No channel is made from the background: the system's "add this channel" prompt needs a screen
             sync(profile, LauncherFeed.from(rows), allowCreate = false)
+        }
+    }
+
+    /** [profileId] was removed: its rows come down when they are the ones published, else nothing. */
+    fun forget(profileId: String) {
+        scope.launch {
+            quietly {
+                mutex.withLock {
+                    if (!forgetsOnRemove(prefs.getString(KEY_PROFILE, null), profileId)) return@withLock
+                    clear()
+                    prefs.edit().remove(KEY_PROFILE).apply()
+                }
+            }
         }
     }
 
@@ -114,8 +135,8 @@ class LauncherChannels(context: Context) {
         }.orEmpty()
         val diff = WatchNextDiff.of(existing, specs.map { it.itemId })
         val now = System.currentTimeMillis()
-        // Launchers sort by last engagement, newest first: the server's order is kept by stepping back from now
-        val values = specs.withIndex().associate { (i, spec) -> spec.itemId to watchNextValues(spec, now - i * ENGAGEMENT_STEP_MS) }
+        // Launchers sort by last engagement, newest first: the real last play, else stepped back from now in the server's order
+        val values = specs.withIndex().associate { (i, spec) -> spec.itemId to watchNextValues(spec, WatchNextEngagement.of(spec.lastPlayedMs, now, i)) }
         diff.remove.forEach { resolver.delete(TvContract.buildWatchNextProgramUri(it), null, null) }
         diff.update.forEach { (rowId, itemId) -> values[itemId]?.let { resolver.update(TvContract.buildWatchNextProgramUri(rowId), it, null, null) } }
         val added = diff.add.mapNotNull { values[it] }
@@ -214,6 +235,5 @@ class LauncherChannels(context: Context) {
         const val KEY_PROFILE = "profile"
         const val KEY_LOGO = "logo"
         const val LOGO_SIZE = 512
-        const val ENGAGEMENT_STEP_MS = 60_000L
     }
 }

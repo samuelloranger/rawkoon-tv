@@ -8,6 +8,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ImageType
 import org.json.JSONObject
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Locale
 
 /**
@@ -50,6 +51,8 @@ data class MediaItem(
     val tmdb: TmdbRef? = null,
     /** The library's own TMDB id, kept for movies and shows only: a season's or episode's provider id is its own, not the show's. */
     val libraryTmdbId: Int? = null,
+    /** When the user last played this, in epoch millis, or null when the server doesn't say. */
+    val lastPlayedMs: Long? = null,
 ) {
     enum class Kind { MOVIE, SERIES, SEASON, EPISODE, OTHER }
 
@@ -89,6 +92,7 @@ data class MediaItem(
         .putOpt("seasonId", seasonId).putOpt("seasonNumber", seasonNumber).putOpt("episodeNumber", episodeNumber)
         .put("favorite", favorite).putOpt("media", media?.toJson()).putOpt("childCount", childCount)
         .put("resumeMs", resumeMs).putOpt("tmdb", tmdb?.toJson()).putOpt("libraryTmdbId", libraryTmdbId)
+        .putOpt("lastPlayedMs", lastPlayedMs)
 
     companion object {
         fun duration(minutes: Int) = if (minutes >= 60) MediaWords.duration(minutes / 60, minutes % 60) else MediaWords.minutes(minutes)
@@ -121,6 +125,7 @@ data class MediaItem(
                 resumeMs = json.optLong("resumeMs"),
                 tmdb = json.optJSONObject("tmdb")?.let(TmdbRef::fromJson),
                 libraryTmdbId = json.optIntOrNull("libraryTmdbId"),
+                lastPlayedMs = if (json.has("lastPlayedMs")) json.optLong("lastPlayedMs") else null,
             )
         }
 
@@ -174,6 +179,8 @@ data class MediaItem(
                 childCount = dto.childCount,
                 resumeMs = (dto.userData?.playbackPositionTicks ?: 0L) / 10_000L,
                 libraryTmdbId = if (kind == Kind.MOVIE || kind == Kind.SERIES) dto.providerIds?.get("Tmdb")?.toIntOrNull() else null,
+                // Jellyfin sends it in UTC
+                lastPlayedMs = dto.userData?.lastPlayedDate?.toInstant(ZoneOffset.UTC)?.toEpochMilli(),
             )
         }
     }

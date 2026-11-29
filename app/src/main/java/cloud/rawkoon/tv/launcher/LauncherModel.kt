@@ -4,6 +4,7 @@ import android.media.tv.TvContract.PreviewPrograms
 import android.media.tv.TvContract.WatchNextPrograms
 import cloud.rawkoon.tv.jellyfin.HomeRow
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import org.jellyfin.sdk.api.client.exception.InvalidStatusException
 
 /** What the launcher's rows show, taken from the home rows already loaded: no query of its own. */
 data class LauncherFeed(val watchNext: List<MediaItem>, val recent: List<MediaItem>) {
@@ -49,6 +50,7 @@ data class ProgramSpec(
     val episodeNumber: Int?,
     val positionMs: Int,
     val link: LauncherLink,
+    val lastPlayedMs: Long? = null,
 ) {
     /** Watch Next's "continue" needs a known length and a spot inside it; anything else is "next". */
     val resumable: Boolean get() = positionMs >= RESUME_MIN_MS && durationMs != null && positionMs < durationMs
@@ -83,6 +85,7 @@ data class ProgramSpec(
                 episodeNumber = item.episodeNumber.takeIf { episode },
                 positionMs = item.resumeMs.coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
                 link = link,
+                lastPlayedMs = item.lastPlayedMs,
             )
         }
 
@@ -138,3 +141,23 @@ object LauncherSchedule {
 
 /** Watch Next's type column for [spec]. */
 fun ProgramSpec.watchNextType() = if (resumable) WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE else WatchNextPrograms.WATCH_NEXT_TYPE_NEXT
+
+/**
+ * Watch Next's "last engagement" of a row. Launchers sort by it, newest first, against every other
+ * app's rows, so it is when the user really last played the title: a periodic sync with nobody
+ * watching must not lift the rows above other apps'.
+ */
+object WatchNextEngagement {
+    const val STEP_MS = 60_000L
+
+    /** [lastPlayedMs] when known (never in the future); else [now] stepped back by [index], which keeps the server's order. */
+    // shortcut: a title never played (next up) has no date, so it is still stamped from now, upgrade by remembering the first stamp per item
+    fun of(lastPlayedMs: Long?, now: Long, index: Int): Long =
+        lastPlayedMs?.takeIf { it in 1..now } ?: (now - index * STEP_MS)
+}
+
+/** Whether the rows published for [published] go when [removed] is deleted: only that profile's own. */
+fun forgetsOnRemove(published: String?, removed: String) = published != null && published == removed
+
+/** True when the server refused the session itself (401 or 403): the rows can't be refreshed and shouldn't stay frozen. Network and server errors are not. */
+fun Throwable.isAuthFailure() = this is InvalidStatusException && (status == 401 || status == 403)
