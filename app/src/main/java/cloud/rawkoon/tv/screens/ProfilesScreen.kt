@@ -220,6 +220,7 @@ class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = fal
                 pin,
                 string(R.string.remove_profile) to {
                     app.profiles.remove(profile.id)
+                    app.launcher.forget(profile.id)
                     rebuild()
                     focusDefault()
                 },
