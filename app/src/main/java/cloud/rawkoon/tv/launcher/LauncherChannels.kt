@@ -12,6 +12,7 @@ import android.media.tv.TvContract.PreviewPrograms
 import android.media.tv.TvContract.WatchNextPrograms
 import android.net.Uri
 import android.os.SystemClock
+import cloud.rawkoon.tv.App
 import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.data.Profile
@@ -65,7 +66,10 @@ class LauncherChannels(context: Context) {
                 throw e
             } catch (e: Exception) {
                 // A refused session never recovers by itself: take the stale rows down; other failures retry next round
-                if (e.isAuthFailure()) mutex.withLock { withContext(Dispatchers.IO) { clear() } }
+                // (unless another profile published meanwhile: those rows are fresh and not this session's to take down)
+                if (e.isAuthFailure()) mutex.withLock {
+                    withContext(Dispatchers.IO) { if (mayClearFor(prefs.getString(KEY_PROFILE, null), profile.id)) clear() }
+                }
                 throw e
             }
             // No channel is made from the background: the system's "add this channel" prompt needs a screen
@@ -99,6 +103,9 @@ class LauncherChannels(context: Context) {
 
     suspend fun sync(profile: Profile, feed: LauncherFeed, allowCreate: Boolean) = mutex.withLock {
         withContext(Dispatchers.IO) {
+            // Removed while its rows were being fetched: forget() already took them down, don't put them back
+            val store = (context as? App)?.profiles
+            if (store != null && !shouldPublish(store.get(profile.id) != null)) return@withContext
             // A PIN protects the profile's titles: they stay off the launcher, and what was published is taken down
             if (profile.hasPin) {
                 clear()
@@ -126,20 +133,27 @@ class LauncherChannels(context: Context) {
         // The provider scopes this to the rows of this package
         val existing = resolver.query(
             WatchNextPrograms.CONTENT_URI,
-            arrayOf(WatchNextPrograms._ID, WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, WatchNextPrograms.COLUMN_BROWSABLE),
+            arrayOf(
+                WatchNextPrograms._ID, WatchNextPrograms.COLUMN_INTERNAL_PROVIDER_ID, WatchNextPrograms.COLUMN_BROWSABLE,
+                WatchNextPrograms.COLUMN_LAST_ENGAGEMENT_TIME_UTC_MILLIS,
+            ),
             null, null, null,
         )?.use { c ->
             buildList {
-                while (c.moveToNext()) add(WatchNextRow(c.getLong(0), c.getString(1), c.getInt(2) != 0))
+                while (c.moveToNext()) add(WatchNextRow(c.getLong(0), c.getString(1), c.getInt(2) != 0, c.getLong(3)))
             }
         }.orEmpty()
         val diff = WatchNextDiff.of(existing, specs.map { it.itemId })
         val now = System.currentTimeMillis()
         // Launchers sort by last engagement, newest first: the real last play, else stepped back from now in the server's order
-        val values = specs.withIndex().associate { (i, spec) -> spec.itemId to watchNextValues(spec, WatchNextEngagement.of(spec.lastPlayedMs, now, i)) }
+        val specIndex = specs.withIndex().associate { (i, spec) -> spec.itemId to (i to spec) }
+        fun values(itemId: String, existing: Long?) = specIndex[itemId]?.let { (i, spec) ->
+            watchNextValues(spec, WatchNextEngagement.of(spec.lastPlayedMs, existing, now, i))
+        }
+        val engagementOf = existing.associate { it.rowId to it.engagement }
         diff.remove.forEach { resolver.delete(TvContract.buildWatchNextProgramUri(it), null, null) }
-        diff.update.forEach { (rowId, itemId) -> values[itemId]?.let { resolver.update(TvContract.buildWatchNextProgramUri(rowId), it, null, null) } }
-        val added = diff.add.mapNotNull { values[it] }
+        diff.update.forEach { (rowId, itemId) -> values(itemId, engagementOf[rowId])?.let { resolver.update(TvContract.buildWatchNextProgramUri(rowId), it, null, null) } }
+        val added = diff.add.mapNotNull { values(it, null) }
         if (added.isNotEmpty()) resolver.bulkInsert(WatchNextPrograms.CONTENT_URI, added.toTypedArray())
     }
 

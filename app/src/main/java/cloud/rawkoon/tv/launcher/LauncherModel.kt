@@ -102,7 +102,7 @@ data class ProgramSpec(
 }
 
 /** A Watch Next row already in the provider. */
-data class WatchNextRow(val rowId: Long, val itemId: String?, val browsable: Boolean)
+data class WatchNextRow(val rowId: Long, val itemId: String?, val browsable: Boolean, val engagement: Long? = null)
 
 /**
  * What a Watch Next sync does: [remove] rows (gone from the server, duplicates), [update] the
@@ -150,11 +150,19 @@ fun ProgramSpec.watchNextType() = if (resumable) WatchNextPrograms.WATCH_NEXT_TY
 object WatchNextEngagement {
     const val STEP_MS = 60_000L
 
-    /** [lastPlayedMs] when known (never in the future); else [now] stepped back by [index], which keeps the server's order. */
-    // shortcut: a title never played (next up) has no date, so it is still stamped from now, upgrade by remembering the first stamp per item
-    fun of(lastPlayedMs: Long?, now: Long, index: Int): Long =
-        lastPlayedMs?.takeIf { it in 1..now } ?: (now - index * STEP_MS)
+    /**
+     * [lastPlayedMs] when known (never in the future); else the [existing] value of a row already
+     * published, so a sync never lifts it; else (a new row) [now] stepped back by [index], which keeps the server's order.
+     */
+    fun of(lastPlayedMs: Long?, existing: Long?, now: Long, index: Int): Long =
+        lastPlayedMs?.takeIf { it in 1..now } ?: existing?.takeIf { it > 0 } ?: (now - index * STEP_MS)
 }
+
+/** Whether a refused session of [profileId] may take the published rows down: not when another profile's rows are there. */
+fun mayClearFor(published: String?, profileId: String) = published == null || published == profileId
+
+/** A sync of a profile that is gone from the store (removed while its rows were being fetched) publishes nothing. */
+fun shouldPublish(profileStillExists: Boolean) = profileStillExists
 
 /** Whether the rows published for [published] go when [removed] is deleted: only that profile's own. */
 fun forgetsOnRemove(published: String?, removed: String) = published != null && published == removed
