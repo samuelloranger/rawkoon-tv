@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The title page: its trailer action and its logo picker. -->
+    <string name="title_trailer">Trailer</string>
+    <string name="title_trailer_no_app">No app can open the trailer.</string>
+    <string name="title_change_logo">Change logo</string>
+    <string name="title_art_title_logo">Logo</string>
+    <string name="title_art_hint_logo">Pick a logo: the server keeps it and every app shows it.</string>
+</resources>
