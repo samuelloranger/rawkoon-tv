@@ -25,7 +25,9 @@ import cloud.rawkoon.tv.ui.clock
 import cloud.rawkoon.tv.ui.dp
 import cloud.rawkoon.tv.ui.label
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.extensions.userApi
 
 /**
@@ -221,10 +223,13 @@ class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = fal
         } else {
             string(R.string.set_pin) to {
                 activity.push(PinScreen(activity, PinScreen.Mode.Create(profile)) { pin ->
-                    // The screen pops before this runs, so it has already rebuilt with the old tile
-                    app.profiles.save(profile.withPin(pin))
-                    clearPinThrottle(profile.id)
-                    refresh()
+                    // PBKDF2 blocking the main thread would freeze the tiles for a moment on a TV
+                    scope.launch {
+                        // The screen pops before this runs, so it has already rebuilt with the old tile
+                        app.profiles.save(withContext(Dispatchers.Default) { profile.withPin(pin) })
+                        clearPinThrottle(profile.id)
+                        refresh()
+                    }
                 })
             }
         }

@@ -158,10 +158,14 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
     }
 
     /** The PIN matched: forget the failed tries and upgrade a legacy hash now that the PIN is known. */
-    private fun verified(pin: String) {
+    private suspend fun verified(pin: String) {
         Prefs.of(context).edit().remove(failuresKey).remove(blockedKey).apply()
         val current = app.profiles.get(profileId) ?: mode.profile
-        if (PinHash.needsUpgrade(current.pinHash)) app.profiles.save(current.withPin(pin))
+        if (PinHash.needsUpgrade(current.pinHash)) {
+            // Hashing blocks: the upgrade is worth the off-thread hop even once
+            val upgraded = withContext(Dispatchers.Default) { current.withPin(pin) }
+            app.profiles.save(upgraded)
+        }
         finish(pin)
     }
 

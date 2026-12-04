@@ -90,7 +90,6 @@ class ProfileStore(private val file: File) {
     private fun write(list: List<Profile>) {
         // The in-memory list is what the next read expects: kept in display order
         val ordered = list.sortedWith(DISPLAY_ORDER)
-        cache = ordered
         val tmp = File(file.path + ".tmp")
         // Synced before the rename: a power cut then leaves the old file or the new one, never an empty one
         FileOutputStream(tmp).use {
@@ -98,6 +97,9 @@ class ProfileStore(private val file: File) {
             it.fd.sync()
         }
         Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+        // Only once the file is really there: a failed write must leave the cache as the last
+        // saved state, not claim a change the next launch will not find
+        cache = ordered
     }
 
     companion object {
