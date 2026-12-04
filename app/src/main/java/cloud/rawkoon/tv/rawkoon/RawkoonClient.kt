@@ -113,6 +113,8 @@ class RawkoonClient(baseUrl: String) {
             try {
                 connection = url.openConnection() as HttpURLConnection
                 connection.requestMethod = method
+                // Not followed, as on the PATCH path: a 301 would turn a POST into a GET without its body
+                connection.instanceFollowRedirects = false
                 connection.connectTimeout = TIMEOUT_MS
                 connection.readTimeout = TIMEOUT_MS
                 connection.setRequestProperty("Accept", "application/json")
@@ -157,8 +159,9 @@ class RawkoonClient(baseUrl: String) {
 
     companion object {
         /**
-         * Redirects are not followed, like HttpURLConnection across protocols: a 301 would turn the
-         * PATCH into a GET without its body. The longer read covers a save that waits on Jellyfin.
+         * Redirects are not followed, on either path: the PATCH would come out of a 301 as a GET
+         * without its body, and an http:// call is answered with [redirectsToHttps] instead. The
+         * longer read covers a save that waits on Jellyfin.
          */
         private val okHttp by lazy {
             OkHttpClient.Builder()
@@ -170,7 +173,7 @@ class RawkoonClient(baseUrl: String) {
                 .build()
         }
 
-        /** True for an http:// request answered with a redirect to https://: HttpURLConnection never follows that across protocols. */
+        /** True for an http:// request answered with a redirect to https://: redirects aren't followed, so the caller is told to use https. */
         internal fun redirectsToHttps(protocol: String, code: Int, location: String?): Boolean =
             protocol == "http" && code in setOf(301, 302, 303, 307, 308) && location?.startsWith("https://", ignoreCase = true) == true
 
