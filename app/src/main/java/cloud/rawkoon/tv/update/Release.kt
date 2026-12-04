@@ -1,5 +1,6 @@
 package cloud.rawkoon.tv.update
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -31,14 +32,34 @@ class Release(val version: String, val apkName: String, val apkUrl: String, val 
         /** True when [text] is a release object at all; HTML or garbage is a bad reply, not "no update". */
         fun isGitHubRelease(text: String): Boolean = runCatching { JSONObject(text).getString("tag_name") }.isSuccess
 
+        /** True when [text] is a `/releases` answer at all: a JSON list. A rate-limit page or garbage is not. */
+        fun isGitHubReleaseList(text: String): Boolean = runCatching { JSONArray(text).length() }.isSuccess
+
         /**
-         * GitHub's release JSON, or null for drafts, pre-releases and releases missing the APK or its
-         * checksum: without a checksum there is nothing to verify, so nothing to offer.
+         * GitHub's release JSON, or null for drafts and for releases missing the APK or its checksum:
+         * without a checksum there is nothing to verify, so nothing to offer. A pre-release is only
+         * offered when [allowPrerelease], which the beta channel asks for.
          */
-        fun fromGitHub(text: String, abis: List<String>): Release? {
+        fun fromGitHub(text: String, abis: List<String>, allowPrerelease: Boolean = false): Release? =
+            runCatching { JSONObject(text) }.getOrNull()?.let { fromJson(it, abis, allowPrerelease) }
+
+        /**
+         * The first release of a `/releases` list answer ([text]) that [fromGitHub] would accept, in
+         * GitHub's order (newest first), so the beta channel takes the newest pre-release; null when
+         * the list has none or [text] isn't a list.
+         */
+        fun fromGitHubList(text: String, abis: List<String>, allowPrerelease: Boolean): Release? {
+            val list = runCatching { JSONArray(text) }.getOrNull() ?: return null
+            for (i in 0 until list.length()) {
+                val json = list.optJSONObject(i) ?: continue
+                fromJson(json, abis, allowPrerelease)?.let { return it }
+            }
+            return null
+        }
+
+        private fun fromJson(json: JSONObject, abis: List<String>, allowPrerelease: Boolean): Release? {
             return try {
-                val json = JSONObject(text)
-                if (json.optBoolean("draft") || json.optBoolean("prerelease")) return null
+                if (json.optBoolean("draft") || (json.optBoolean("prerelease") && !allowPrerelease)) return null
                 val tag = json.getString("tag_name")
                 val assets = json.getJSONArray("assets")
                 val byName = (0 until assets.length()).map { assets.getJSONObject(it) }.associateBy { it.getString("name") }
