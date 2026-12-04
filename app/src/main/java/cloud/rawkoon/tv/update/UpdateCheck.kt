@@ -52,8 +52,8 @@ class UpdateCheck(context: Context, private val fetcher: Fetcher) {
         val release = text?.let {
             when (wanted) {
                 FeaturePrefs.Channel.STABLE -> Release.fromGitHub(it, abis, allowPrerelease = false)
-                // The list's first installable entry, pre-releases included. Its tag must still be
-                // plain X.Y.Z: Versions parses nothing else, here as in the first app's updater.
+                // The list's first installable entry, pre-releases included. Versions ranks one
+                // above older releases and below its own release, so beta.2 supersedes beta.1.
                 FeaturePrefs.Channel.BETA -> Release.fromGitHubList(it, abis, allowPrerelease = true)
             }
         }
