@@ -63,13 +63,14 @@ class ProgressReporter(
      * Reports the stop of the current stream and forgets it. Every way a stream ends goes through
      * here: the report must outlive the screen's scope (leaving the screen cancels it), and a
      * transcode that never got to play still has to be ended on the server. The job is kept in
-     * [App.pendingStop] for the page below to wait on.
+     * [App.pendingStop] for the page below to wait on. [failed] says the player gave up on the
+     * stream rather than reaching a normal stop, and reaches Jellyfin as such.
      */
-    fun stop(positionMs: Long) {
+    fun stop(positionMs: Long, failed: Boolean = false) {
         val s = stream ?: return
         stream = null
-        if (started || s.method != PlayMethod.DIRECT_PLAY) {
-            app.pendingStop = app.reportScope.launch { withContext(NonCancellable) { service.reportStop(s, positionMs) } }
+        if (started || failed || s.method != PlayMethod.DIRECT_PLAY) {
+            app.pendingStop = app.reportScope.launch { withContext(NonCancellable) { service.reportStop(s, positionMs, failed) } }
         }
     }
 

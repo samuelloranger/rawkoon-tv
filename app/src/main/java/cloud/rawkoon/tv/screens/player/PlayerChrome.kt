@@ -69,11 +69,13 @@ class PlayerChrome(
     private var shownRemaining = -1L
 
     val seekBar = SeekBar(context)
+    val chapterTicks = ChapterTicks(context, seekBar)
     val thumb = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP }
     val thumbFrame = FrameLayout(context)
     val thumbTime = label(context, 12f, Tokens.textPrimary, Fonts.bold(context)).apply { gravity = Gravity.CENTER }
     val subtitlesButton = CircleButton(context, Icon.SUBTITLES, context.getString(R.string.subtitles))
     val audioButton = CircleButton(context, Icon.AUDIO, context.getString(R.string.audio))
+    val chaptersButton = CircleButton(context, Icon.BOOKMARK, context.getString(R.string.player_chapters))
     val qualityButton = CircleButton(context, Icon.QUALITY, context.getString(R.string.quality))
     val rewind = CircleButton(context, Icon.REWIND, context.getString(R.string.rewind, skipBackSeconds))
     val playPause = CircleButton(context, Icon.PAUSE, context.getString(R.string.play_pause), filled = true)
@@ -134,6 +136,12 @@ class PlayerChrome(
             rightMargin = context.dp(38)
             bottomMargin = context.dp(92)
         })
+        // The chapter marks go over the bar's track, and let its keys and focus through
+        overlay.addView(chapterTicks, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.dp(24), Gravity.BOTTOM).apply {
+            leftMargin = context.dp(38)
+            rightMargin = context.dp(38)
+            bottomMargin = context.dp(92)
+        })
         val times = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }
         times.addView(elapsed, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         times.addView(remaining, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
@@ -154,7 +162,7 @@ class PlayerChrome(
         }.noClip()
         controls = CenteredRow(
             context,
-            start = group(subtitlesButton, audioButton, qualityButton, rewind, gapBefore = 3),
+            start = group(subtitlesButton, audioButton, chaptersButton, qualityButton, rewind, gapBefore = 4),
             middle = playPause,
             end = group(forward, nextButton, episodesButton, gapBefore = 1),
             gap = 0,
@@ -209,6 +217,7 @@ class PlayerChrome(
     /** Updates the bar and the times; each text only changes when the second it shows does. */
     fun showProgress(durationMs: Long, positionMs: Long, bufferedMs: Long) {
         seekBar.update(durationMs, positionMs, bufferedMs)
+        chapterTicks.update(durationMs)
         val at = seekBar.scrubMs ?: positionMs
         if (at / 1000 != shownElapsed) {
             shownElapsed = at / 1000

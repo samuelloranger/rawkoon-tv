@@ -2,10 +2,14 @@ package cloud.rawkoon.tv.playback
 
 import android.content.Context
 import android.util.Log
+import cloud.rawkoon.tv.data.FeaturePrefs
 import cloud.rawkoon.tv.data.Prefs
+import cloud.rawkoon.tv.jellyfin.Chapter
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.jellyfin.MediaInfo
+import cloud.rawkoon.tv.jellyfin.ServerVersionGate
+import cloud.rawkoon.tv.jellyfin.chaptersOf
 import cloud.rawkoon.tv.playback.profile.createDeviceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +40,7 @@ import org.jellyfin.sdk.model.api.PlaybackStopInfo
 import org.jellyfin.sdk.model.api.RepeatMode
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.jellyfin.sdk.model.api.request.GetEpisodesRequest
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 
 /**
  * Jellyfin's side of playback for one profile: asks the server how to play an item for this TV
@@ -63,7 +68,8 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
      * [direct] false asks for a transcode, after a file the TV couldn't play after all. Jellyfin
      * ignores [audioIndex] and [subtitleIndex] unless [mediaSourceId] names the source they belong to.
      * [remembered], the tracks last picked on the item's show, overrides the server's own choice
-     * when it finds tracks like them. [maxBitrateMbps] replaces the setting's cap.
+     * when it finds tracks like them, and the profile's [preferredAudio] language when it finds one;
+     * a track picked on the show wins over the preference. [maxBitrateMbps] replaces the setting's cap.
      */
     suspend fun stream(
         item: MediaItem,
@@ -74,6 +80,7 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         direct: Boolean = true,
         remembered: RememberedTracks? = null,
         maxBitrateMbps: Int = Prefs.maxBitrateMbps(context),
+        preferredAudio: String = FeaturePrefs.AUDIO_AUTO,
     ): Stream {
         val itemId = JellyfinSession.parseId(item.id)
         val quality = ProfileSettings.read(context, maxBitrateMbps)
@@ -124,15 +131,14 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         }
         val defaultAudio = playedAudioIndex(method, source.transcodingUrl, audioIndex, source.defaultAudioStreamIndex)
         val defaultSubtitle = subtitleIndex ?: source.defaultSubtitleStreamIndex ?: -1
-        if (remembered != null) {
-            // The server picked by the profile's languages; ask again when the show's own picks differ
-            val (rememberedAudio, rememberedSubtitle) = rememberedIndices(remembered, audio, subtitles)
-            val wantAudio = rememberedAudio.takeIf { audioIndex == null }
-            val wantSubtitle = rememberedSubtitle.takeIf { subtitleIndex == null }
-            if ((wantAudio != null && wantAudio != defaultAudio) || (wantSubtitle != null && wantSubtitle != defaultSubtitle)) {
-                // Only the remembered kinds are pinned: the server still picks the other, for the new audio
-                return stream(item, startMs, wantAudio ?: audioIndex, wantSubtitle ?: subtitleIndex, source.id, direct, maxBitrateMbps = maxBitrateMbps)
-            }
+        // The show's own picks and the profile's audio language, when neither was asked for already
+        val remembered = remembered?.let { rememberedIndices(it, audio, subtitles) }
+        // A track asked for is pinned for good: a stream the server built around another one is not asked for again
+        val wantAudio = if (audioIndex == null) preferredAudioIndex(preferredAudio, audio, remembered?.first) else null
+        val wantSubtitle = if (subtitleIndex == null) remembered?.second else null
+        if ((wantAudio != null && wantAudio != defaultAudio) || (wantSubtitle != null && wantSubtitle != defaultSubtitle)) {
+            // Only the kinds just worked out are pinned: the server still picks anything else
+            return stream(item, startMs, wantAudio ?: audioIndex, wantSubtitle ?: subtitleIndex, source.id, direct, maxBitrateMbps = maxBitrateMbps)
         }
         return Stream(
             itemId = item.id,
@@ -190,15 +196,15 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         )
     }
 
-    /** Reports the stop, and ends the server's transcode so it doesn't keep encoding for nobody. */
-    suspend fun reportStop(stream: Stream, positionMs: Long) = reported("stop") {
+    /** Reports the stop, and ends the server's transcode so it doesn't keep encoding for nobody. [failed] marks a stop the player gave up on. */
+    suspend fun reportStop(stream: Stream, positionMs: Long, failed: Boolean = false) = reported("stop") {
         api.sessionApi.reportPlaybackStopped(
             PlaybackStopInfo(
                 itemId = JellyfinSession.parseId(stream.itemId),
                 mediaSourceId = stream.mediaSourceId,
                 playSessionId = stream.playSessionId,
                 positionTicks = positionMs * TICKS_PER_MS,
-                failed = false,
+                failed = failed,
             ),
         )
         if (stream.method != PlayMethod.DIRECT_PLAY && stream.playSessionId != null) {
@@ -215,6 +221,21 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
             itemId = JellyfinSession.parseId(itemId),
             includeSegmentTypes = listOf(MediaSegmentType.INTRO, MediaSegmentType.RECAP, MediaSegmentType.OUTRO, MediaSegmentType.PREVIEW),
         ).content.items.map { Segment(it.type, it.startTicks / TICKS_PER_MS, it.endTicks / TICKS_PER_MS) }
+    } ?: emptyList()
+
+    /**
+     * The item's chapters, from the file's tags or Jellyfin's metadata; empty when it has none.
+     * The library's item endpoint leaves them out unless they are asked for, so this asks.
+     */
+    suspend fun chapters(itemId: String): List<Chapter> = attempt("chapters") {
+        api.libraryApi.getItems(
+            GetItemsRequest(
+                userId = session.userId,
+                ids = listOf(JellyfinSession.parseId(itemId)),
+                fields = listOf(ItemFields.CHAPTERS),
+                limit = 1,
+            ),
+        ).content.items.firstOrNull()?.let(::chaptersOf).orEmpty()
     } ?: emptyList()
 
     /** The smallest set of thumbnails at least [minWidth] pixels wide, or the largest there is. */
@@ -263,32 +284,47 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
 
     /**
      * The device profile is built once per combination of the settings it depends on and app run:
-     * probing the decoders takes a moment. Changing any of them builds another on the next play. A
-     * profile built without knowing the server's version is used but not kept, so the next call
-     * asks again.
+     * probing the decoders takes a moment. Changing any of them builds another on the next play.
+     *
+     * A profile built without the server's version (the call failed) is kept under its own key,
+     * and stands in until a version reads: the version is asked again on the next play, and a
+     * profile built from it replaces the fallback. Asking the version each time costs one request;
+     * rebuilding the profile each time costs the decoder probing as well.
      */
     private suspend fun profile(quality: ProfileSettings): DeviceProfile = profileLock.withLock {
-        cachedProfiles[quality] ?: run {
-            val version = attempt("server version") { ServerVersion.fromString(api.systemApi.getPublicSystemInfo().content.version.orEmpty()) }
-            val built = withContext(Dispatchers.Default) {
-                createDeviceProfile(
-                    context.applicationContext, version ?: FALLBACK_VERSION, quality.maxBitrate, quality.maxHeight,
-                    isAC3Enabled = quality.ac3Passthrough, downMixAudio = quality.downmixStereo, pgsDirectPlay = quality.pgsDirectPlay, assDirectPlay = quality.assDirectPlay,
-                    hdr10 = quality.hdr10, hdr10Plus = quality.hdr10Plus, dolbyVision = quality.dolbyVision,
-                )
-            }
-            if (version != null) cachedProfiles[quality] = built
-            built
+        val real = ProfileKey(quality, fallback = false)
+        cachedProfiles[real]?.let { return@withLock it }
+        val fallback = ProfileKey(quality, fallback = true)
+        val cachedFallback = cachedProfiles[fallback]
+        val version = attempt("server version") { ServerVersion.fromString(api.systemApi.getPublicSystemInfo().content.version.orEmpty()) }
+        if (version == null && cachedFallback != null) return@withLock cachedFallback
+        val built = withContext(Dispatchers.Default) {
+            createDeviceProfile(
+                context.applicationContext, version ?: FALLBACK_VERSION, quality.maxBitrate, quality.maxHeight,
+                isAC3Enabled = quality.ac3Passthrough, downMixAudio = quality.downmixStereo, pgsDirectPlay = quality.pgsDirectPlay, assDirectPlay = quality.assDirectPlay,
+                hdr10 = quality.hdr10, hdr10Plus = quality.hdr10Plus, dolbyVision = quality.dolbyVision,
+            )
         }
+        cachedProfiles[if (version == null) fallback else real] = built
+        built
     }
+
+    /** One cached profile: the settings it was built for, and whether the server's version was unreadable when it was. */
+    private data class ProfileKey(val quality: ProfileSettings, val fallback: Boolean)
 
     companion object {
         const val TICKS_PER_MS = 10_000L
         private const val TAG = "PlaybackService"
-        private val FALLBACK_VERSION = ServerVersion(10, 11, 0)
+
+        /**
+         * The version the profile assumes when the server's can't be read: the oldest one this app
+         * supports, so the profile asks for nothing a supported server can't do. It only decides
+         * whether the profile is built for a 10.11-era server, which every supported one is.
+         */
+        private val FALLBACK_VERSION = ServerVersionGate.MINIMUM
         private val reportLock = Mutex()
         private val profileLock = Mutex()
-        private val cachedProfiles = mutableMapOf<ProfileSettings, DeviceProfile>()
+        private val cachedProfiles = mutableMapOf<ProfileKey, DeviceProfile>()
     }
 }
 
@@ -309,3 +345,14 @@ internal fun streamAudioIndex(method: PlayMethod, transcodingUrl: String?): Int?
  */
 internal fun playedAudioIndex(method: PlayMethod, transcodingUrl: String?, requested: Int?, default: Int?): Int? =
     streamAudioIndex(method, transcodingUrl) ?: requested ?: default
+
+/**
+ * The audio to ask Jellyfin for: the track picked on the show when there is one, else the first
+ * in the profile's [preference] language, else null (the server's own choice). A remembered
+ * [rememberedIndex] wins over the preference: someone who picked a track on this show meant it.
+ */
+internal fun preferredAudioIndex(preference: String, tracks: List<Track>, rememberedIndex: Int? = null): Int? {
+    rememberedIndex?.let { return it }
+    if (preference == FeaturePrefs.AUDIO_AUTO) return null
+    return tracks.firstOrNull { FeaturePrefs.audioMatches(preference, it.language) }?.index
+}
