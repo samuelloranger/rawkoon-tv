@@ -153,6 +153,7 @@ object Prefs {
     private const val HOME_ORDER = "home:order:"
     private const val HOME_HIDDEN = "home:hidden:"
     private const val LIBRARY_SORT = "library:sort:v2:"
+    private const val LIBRARY_FILTER = "library:filter:v1:"
     private const val NEXT_UP_HIDDEN = "home:next_up_hidden:"
 
     const val DEFAULT_SKIP_BACK_S = 10
@@ -269,6 +270,19 @@ object Prefs {
 
     fun setLibrarySort(context: Context, server: String, page: String, value: String) =
         of(context).edit().putString(LIBRARY_SORT + server + "|" + page, value).apply()
+
+    /**
+     * The genre, studio and year one library page opens with, as
+     * [cloud.rawkoon.tv.jellyfin.savedBrowse] reads it; null when the page shows everything.
+     */
+    fun libraryFilter(context: Context, server: String, page: String): String? = of(context).getString(LIBRARY_FILTER + server + "|" + page, null)
+
+    fun setLibraryFilter(context: Context, server: String, page: String, value: String?) {
+        val key = LIBRARY_FILTER + server + "|" + page
+        val editor = of(context).edit()
+        if (value == null) editor.remove(key) else editor.putString(key, value)
+        editor.apply()
+    }
 
     /** The ids of the series a profile removed from Next up; playing one of them again brings it back. */
     fun nextUpHidden(context: Context, profileId: String): Set<String> = readIds(of(context).getString(NEXT_UP_HIDDEN + profileId, null)).toSet()
