@@ -6,9 +6,15 @@ import android.widget.FrameLayout
 import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.jellyfin.Find
+import cloud.rawkoon.tv.jellyfin.HomeRow
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
+import cloud.rawkoon.tv.jellyfin.PEOPLE_ROW
+import cloud.rawkoon.tv.jellyfin.Person
+import cloud.rawkoon.tv.jellyfin.people
+import cloud.rawkoon.tv.jellyfin.peopleRow
 import cloud.rawkoon.tv.jellyfin.search
 import cloud.rawkoon.tv.ui.Destination
+import cloud.rawkoon.tv.ui.PersonCard
 import cloud.rawkoon.tv.ui.SearchField
 import cloud.rawkoon.tv.ui.Tokens
 import cloud.rawkoon.tv.ui.dp
@@ -43,6 +49,9 @@ class SearchScreen private constructor(activity: MainActivity, session: Jellyfin
 
     /** The term the rows on screen answer, so a keystroke that doesn't change it starts nothing. */
     private var shownTerm: String? = null
+
+    /** The people the rows on screen were built from: [cards] draws them as cast cards. */
+    private var people: List<Person> = emptyList()
 
     init {
         content.addView(field, FrameLayout.LayoutParams(context.dp(FIELD_W), context.dp(FIELD_H)).apply {
@@ -82,11 +91,22 @@ class SearchScreen private constructor(activity: MainActivity, session: Jellyfin
             if (debounce) delay(SearchField.DEBOUNCE_MS)
             try {
                 val found = session.search(term)
+                // A failed people read leaves the title rows alone; a cancelled one belongs to a newer search
+                val foundPeople = try {
+                    session.people(term)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    emptyList()
+                }
                 shownTerm = term
-                if (found.isEmpty()) {
+                people = foundPeople
+                val rows = rowsFor(found).toMutableList()
+                if (foundPeople.isNotEmpty()) rows += peopleRow(string(R.string.find_row_people), foundPeople)
+                if (rows.isEmpty()) {
                     showEmpty(string(R.string.search_empty, term))
                 } else {
-                    show(rowsFor(found))
+                    show(rows)
                     if (focusResults) firstFocus()?.requestFocus()
                 }
             } catch (e: Exception) {
@@ -97,6 +117,20 @@ class SearchScreen private constructor(activity: MainActivity, session: Jellyfin
             }
         }
     }
+
+    /** The people row draws cast cards; the title rows keep their posters. */
+    override fun cards(row: HomeRow): List<View> =
+        if (row.id == PEOPLE_ROW) {
+            people.map { person ->
+                PersonCard(context, person, app.images).apply {
+                    setOnClickListener {
+                        activity.push(PersonScreen(activity, session, person, byId = true, active = Destination.SEARCH))
+                    }
+                }
+            }
+        } else {
+            super.cards(row)
+        }
 
     override fun contentFocus(): View? = super.contentFocus() ?: field
 

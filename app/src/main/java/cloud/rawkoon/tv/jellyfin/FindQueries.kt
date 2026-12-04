@@ -47,6 +47,51 @@ object Find {
 suspend fun JellyfinSession.search(term: String): Map<FindGroup, List<MediaItem>> =
     Find.nonEmpty(fetch(term = term, favorite = false))
 
+/** The row id a search's people results use, so the page can draw them as cast cards. */
+const val PEOPLE_ROW = "people"
+
+/** How many people a search shows: the top hits, not the whole credits of the library. */
+private const val PEOPLE_LIMIT = 12
+
+/**
+ * The cast and crew whose names match [term]. Read beside [search] rather than inside it: a failed
+ * people request leaves the title rows alone.
+ */
+suspend fun JellyfinSession.people(term: String): List<Person> = withContext(Dispatchers.Default) {
+    api.libraryApi.getItems(
+        GetItemsRequest(
+            userId = userId,
+            searchTerm = term,
+            includeItemTypes = listOf(BaseItemKind.PERSON),
+            recursive = true,
+            limit = PEOPLE_LIMIT,
+            fields = listOf(ItemFields.PRIMARY_IMAGE_ASPECT_RATIO),
+            enableTotalRecordCount = false,
+        ),
+    ).content.items.mapNotNull { dto ->
+        dto.name?.takeIf(String::isNotBlank)?.let { name ->
+            Person(
+                id = dto.id.toString(),
+                name = name,
+                role = null,
+                imageUrl = dto.imageTags?.get(ImageType.PRIMARY)?.let { tag -> images.item(dto.id, ImageType.PRIMARY, tag) },
+            )
+        }
+    }
+}
+
+/**
+ * The search row of people: it carries no titles, only what its signature needs, so a new set of
+ * people rebuilds the row. The page draws the cards from its own list.
+ */
+fun peopleRow(title: String, people: List<Person>): HomeRow = HomeRow(
+    id = PEOPLE_ROW,
+    title = title,
+    items = emptyList(),
+    landscape = false,
+    extra = people.joinToString("|") { "${it.id}:${it.name.length}:${it.name}" },
+)
+
 /** The profile's favorite films, shows, episodes and collections, each sorted by name. */
 suspend fun JellyfinSession.favorites(): Map<FindGroup, List<MediaItem>> =
     Find.nonEmpty(fetch(term = null, favorite = true))

@@ -1,7 +1,9 @@
 package cloud.rawkoon.tv.jellyfin
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FindTest {
@@ -62,5 +64,17 @@ class FindTest {
     @Test
     fun `no results at all give no groups`() {
         assertEquals(emptyMap<FindGroup, List<MediaItem>>(), Find.nonEmpty(emptyMap()))
+    }
+
+    @Test
+    fun `a people row carries no titles and follows its people`() {
+        val one = peopleRow("People", listOf(Person("1", "A", null, null)))
+        assertEquals(PEOPLE_ROW, one.id)
+        assertTrue(one.items.isEmpty())
+
+        val two = peopleRow("People", listOf(Person("1", "A", null, null), Person("2", "B", null, null)))
+        assertNotEquals(one.signature, two.signature)
+        // The same id with a different name is a different row too
+        assertNotEquals(one.signature, peopleRow("People", listOf(Person("1", "B", null, null))).signature)
     }
 }
