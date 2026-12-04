@@ -184,9 +184,15 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
     /** Written aside then swapped in, so the home rows setting never reads half a file. */
     private suspend fun saveCache(rows: List<HomeRow>) = withContext(Dispatchers.IO) {
         runCatching {
+            val text = HomeRow.listToJson(rows)
             val partial = File(cache.path + ".tmp")
-            partial.writeText(HomeRow.listToJson(rows))
-            partial.renameTo(cache)
+            partial.writeText(text)
+            // A rename that refuses (the cache dir replaced under us, a volume that lost it) falls
+            // back to writing in place: the rows are worth more than the swap
+            if (!partial.renameTo(cache)) {
+                cache.writeText(text)
+                partial.delete()
+            }
         }
     }
 
