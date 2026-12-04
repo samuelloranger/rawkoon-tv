@@ -12,8 +12,10 @@ import cloud.rawkoon.tv.jellyfin.HomeRow
 import cloud.rawkoon.tv.jellyfin.mergedOrder
 import cloud.rawkoon.tv.jellyfin.movedBy
 import cloud.rawkoon.tv.jellyfin.orderedIds
-import cloud.rawkoon.tv.ui.ChoiceDialog
 import cloud.rawkoon.tv.ui.Fonts
+import cloud.rawkoon.tv.ui.Icon
+import cloud.rawkoon.tv.ui.MenuDialog
+import cloud.rawkoon.tv.ui.PanelDialog
 import cloud.rawkoon.tv.ui.SettingRow
 import cloud.rawkoon.tv.ui.Tokens
 import cloud.rawkoon.tv.ui.applyClockSetting
@@ -41,7 +43,7 @@ class HomeRowsScreen(activity: MainActivity, private val profileId: String) : Sc
     }.noClip()
     private val clockView = clock(context).apply { applyClockSetting() }
     private val hint = label(context, 14f, Tokens.textMuted, Fonts.medium(context))
-    private var dialog: ChoiceDialog? = null
+    private var dialog: PanelDialog? = null
 
     private val titles = mutableMapOf<String, String>()
     private val views = mutableMapOf<String, SettingRow>()
@@ -104,12 +106,15 @@ class HomeRowsScreen(activity: MainActivity, private val profileId: String) : Sc
 
     private fun openMenu(id: String) {
         val index = ids.indexOf(id)
-        val choices = buildList<Pair<String, () -> Unit>> {
-            if (index > 0) add(string(R.string.home_row_up) to { move(id, -1) })
-            if (index < ids.lastIndex) add(string(R.string.home_row_down) to { move(id, 1) })
-            add(string(if (id in hidden) R.string.home_row_show else R.string.home_row_hide) to { toggle(id) })
+        val entries = mutableListOf<MenuDialog.Entry>()
+        if (index > 0) entries += MenuDialog.Entry(Icon.CHEVRON_UP, string(R.string.home_row_up)) { move(id, -1) }
+        if (index < ids.lastIndex) entries += MenuDialog.Entry(Icon.CHEVRON_DOWN, string(R.string.home_row_down)) { move(id, 1) }
+        entries += if (id in hidden) {
+            MenuDialog.Entry(Icon.EYE, string(R.string.home_row_show)) { toggle(id) }
+        } else {
+            MenuDialog.Entry(Icon.EYE_SLASH, string(R.string.home_row_hide)) { toggle(id) }
         }
-        dialog = ChoiceDialog(context, titles.getValue(id), choices).also { it.open(view) }
+        dialog = MenuDialog(context, titles.getValue(id), entries).also { it.open(view) }
     }
 
     /** Moves the row in the list and on screen, then opens its menu again where it landed. */

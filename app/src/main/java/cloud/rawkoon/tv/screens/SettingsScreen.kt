@@ -425,8 +425,8 @@ class SettingsScreen(activity: MainActivity, private val profileId: String? = nu
         show()
         row.setOnClickListener {
             val current = options.indexOfFirst { it.first == read() }
-            val choices = options.mapIndexed { i, (value, text) ->
-                (if (i == current) string(R.string.choice_current, text) else text) to {
+            val choices = options.map { (value, text) ->
+                text to {
                     if (value != read()) write(value)
                     show()
                 }

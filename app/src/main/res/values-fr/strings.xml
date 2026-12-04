@@ -131,7 +131,6 @@
     <string name="now_playing">En cours</string>
     <string name="episodes_now_playing">En cours · %1$s</string>
     <string name="subtitles_off">Aucun</string>
-    <string name="choice_current">✓  %1$s</string>
     <string name="time_remaining">−%1$s</string>
     <string name="playback_error">Impossible de lire cette vidéo (%1$s).</string>
     <string name="rewind">Reculer de %1$d secondes</string>

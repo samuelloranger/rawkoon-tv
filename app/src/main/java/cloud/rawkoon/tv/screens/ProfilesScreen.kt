@@ -1,5 +1,6 @@
 package cloud.rawkoon.tv.screens
 
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,6 +20,8 @@ import cloud.rawkoon.tv.jellyfin.JellyfinSdk
 import cloud.rawkoon.tv.ui.ChoiceDialog
 import cloud.rawkoon.tv.ui.Fonts
 import cloud.rawkoon.tv.ui.Icon
+import cloud.rawkoon.tv.ui.MenuDialog
+import cloud.rawkoon.tv.ui.PanelDialog
 import cloud.rawkoon.tv.ui.PillButton
 import cloud.rawkoon.tv.ui.ProfileTile
 import cloud.rawkoon.tv.ui.Tokens
@@ -47,7 +50,7 @@ class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = fal
     }
     private val manage = PillButton(context, string(R.string.manage_profiles), Icon.PEN)
     private var managing = false
-    private var dialog: ChoiceDialog? = null
+    private var dialog: PanelDialog? = null
     private var focusWait: ViewTreeObserver.OnWindowFocusChangeListener? = null
     private val clockView = clock(context).apply { applyClockSetting() }
 
@@ -227,23 +230,28 @@ class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = fal
         activity.push(if (url == null) ServerScreen(activity) else SignInScreen(activity, url))
     }
 
+    /** The profile's actions as a grid, its server under the title, and Sign out alone below the hairline. */
     private fun options(profile: Profile) {
         val all = app.profiles.all()
         val index = all.indexOfFirst { it.id == profile.id }
-        val choices = mutableListOf<Pair<String, () -> Unit>>()
-        choices += string(R.string.prof_rename) to { activity.push(RenameProfileScreen(activity, profile)) }
-        choices += string(R.string.prof_avatar) to { activity.push(AvatarProfileScreen(activity, profile)) }
-        if (index > 0) choices += string(R.string.prof_move_left) to { move(profile, -1) }
-        if (index in 0 until all.lastIndex) choices += string(R.string.prof_move_right) to { move(profile, 1) }
-        choices += if (profile.hasPin) {
-            string(R.string.remove_pin) to {
+        val entries = mutableListOf<MenuDialog.Entry>()
+        entries += MenuDialog.Entry(Icon.PEN, string(R.string.prof_rename)) {
+            activity.push(RenameProfileScreen(activity, profile))
+        }
+        entries += MenuDialog.Entry(Icon.IMAGE, string(R.string.prof_avatar)) {
+            activity.push(AvatarProfileScreen(activity, profile))
+        }
+        if (index > 0) entries += MenuDialog.Entry(Icon.BACK, string(R.string.prof_move_left)) { move(profile, -1) }
+        if (index in 0 until all.lastIndex) entries += MenuDialog.Entry(Icon.ARROW_RIGHT, string(R.string.prof_move_right)) { move(profile, 1) }
+        entries += if (profile.hasPin) {
+            MenuDialog.Entry(Icon.LOCK, string(R.string.remove_pin)) {
                 // keepPin false: the stored PIN would otherwise come back on this save
                 app.profiles.save(profile.withPin(null), keepPin = false)
                 clearPinThrottle(profile.id)
                 refresh()
             }
         } else {
-            string(R.string.set_pin) to {
+            MenuDialog.Entry(Icon.LOCK, string(R.string.set_pin)) {
                 activity.push(PinScreen(activity, PinScreen.Mode.Create(profile)) { pin ->
                     // PBKDF2 blocking the main thread would freeze the tiles for a moment on a TV
                     scope.launch {
@@ -255,11 +263,19 @@ class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = fal
                 })
             }
         }
-        choices += string(R.string.change_server) to { changeServer(profile) }
-        choices += string(R.string.prof_sign_out) to { signOut(profile) }
-        choices += string(R.string.cancel) to {}
-        dialog = ChoiceDialog(context, profile.name, choices).also { it.open(view) }
+        entries += MenuDialog.Entry(Icon.SERVER, string(R.string.change_server)) { changeServer(profile) }
+        dialog = MenuDialog(
+            context,
+            profile.name,
+            entries,
+            subtitle = serverName(profile),
+            danger = MenuDialog.Entry(Icon.POWER, string(R.string.prof_sign_out)) { signOut(profile) },
+        ).also { it.open(view) }
     }
+
+    /** The profile's server, host only: that is what tells two of them apart at a glance. */
+    private fun serverName(profile: Profile): String =
+        Uri.parse(profile.jellyfinUrl.trimEnd('/')).host ?: profile.jellyfinUrl
 
     /** Moves the tile one place and keeps the focus on it. */
     private fun move(profile: Profile, delta: Int) {

@@ -135,7 +135,6 @@
     <string name="now_playing">Now playing</string>
     <string name="episodes_now_playing">Now playing · %1$s</string>
     <string name="subtitles_off">Off</string>
-    <string name="choice_current">✓  %1$s</string>
     <string name="time_remaining">−%1$s</string>
     <string name="playback_error">Couldn\'t play this video (%1$s).</string>
     <string name="rewind">Back %1$d seconds</string>
