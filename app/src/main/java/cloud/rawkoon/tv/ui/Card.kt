@@ -131,7 +131,11 @@ class Card(
 
     private fun artUrl() = if (landscape) item.thumbUrl else item.posterUrl ?: item.thumbUrl
 
-    /** The art last asked for: a different URL means the image itself changed. */
+    /**
+     * The art last asked for: a different URL means the image itself changed. Volatile because the
+     * loader thread reads it through the predicate [requestArt] hands to [Images.load].
+     */
+    @Volatile
     private var shownArt: String? = null
 
     private companion object {
