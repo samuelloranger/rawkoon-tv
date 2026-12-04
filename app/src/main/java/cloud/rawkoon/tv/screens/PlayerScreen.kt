@@ -1,8 +1,6 @@
 package cloud.rawkoon.tv.screens
 
 import android.graphics.Color
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -19,8 +17,11 @@ import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.Screen
 import cloud.rawkoon.tv.data.Prefs
+import cloud.rawkoon.tv.jellyfin.Chapter
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.nextChapterStart
+import cloud.rawkoon.tv.jellyfin.previousChapterStart
 import cloud.rawkoon.tv.jellyfin.unhideSeries
 import cloud.rawkoon.tv.playback.PlaybackService
 import cloud.rawkoon.tv.playback.RememberedTracks
@@ -29,6 +30,7 @@ import cloud.rawkoon.tv.playback.TrackMemory
 import cloud.rawkoon.tv.playback.TrickplayLoader
 import cloud.rawkoon.tv.playback.VideoPlayer
 import cloud.rawkoon.tv.screens.player.AutoplayTracker
+import cloud.rawkoon.tv.screens.player.ChapterPanel
 import cloud.rawkoon.tv.screens.player.DisplayMatcher
 import cloud.rawkoon.tv.screens.player.EpisodePanel
 import cloud.rawkoon.tv.screens.player.PlayerChrome
@@ -40,7 +42,9 @@ import cloud.rawkoon.tv.screens.player.TrackMenus
 import cloud.rawkoon.tv.screens.player.MAX_NETWORK_RETRIES
 import cloud.rawkoon.tv.screens.player.NETWORK_RETRY_DELAY_MS
 import cloud.rawkoon.tv.screens.player.advanceStopPosition
+import cloud.rawkoon.tv.screens.player.endStopPosition
 import cloud.rawkoon.tv.screens.player.isNetworkError
+import cloud.rawkoon.tv.screens.player.seekTarget
 import cloud.rawkoon.tv.screens.player.togglePlayback
 import cloud.rawkoon.tv.screens.player.isEpisode
 import cloud.rawkoon.tv.ui.Fonts
@@ -70,7 +74,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
     }
     override val slides get() = false
     private val service = PlaybackService(context, session)
-    private val settings = PlayerSettings.read(context)
+    private val settings = PlayerSettings.read(context, session.profile.id)
     private val player = VideoPlayer(context, service.authorization, service.serverUrl, settings.skipBackMs, settings.skipForwardMs, Prefs.assDirectPlay(context))
     private val autoplay = AutoplayTracker(settings.stillWatchingAfter)
     private val displayMatcher = DisplayMatcher(activity, player.exo, mainHandler, settings.matchDisplay)
@@ -147,9 +151,21 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
             chrome.setChrome(true)
         },
     )
+    private val chapterPanel = ChapterPanel(
+        context, view,
+        seek = { position -> player.exo.seekTo(position); updateProgress(); chrome.scheduleHide() },
+        onClosed = {
+            chrome.held = false
+            chrome.setChrome(true)
+        },
+    )
+
+    /** The item's chapters, once Jellyfin has said whether it has any. */
+    private var chapters: List<Chapter> = emptyList()
 
     init {
         chrome.episodesButton.setOnClickListener { openEpisodes() }
+        chrome.chaptersButton.setOnClickListener { openChapters() }
         chrome.rewind.setOnClickListener { seekBy(-settings.skipBackMs) }
         chrome.forward.setOnClickListener { seekBy(settings.skipForwardMs) }
         chrome.playPause.setOnClickListener { togglePause() }
@@ -188,11 +204,13 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
                 // The next episode asked for ahead serves when nothing it was asked with has changed since
                 val ready = prefetched?.takeIf { it == Prefetched(target.id, startMs, remembered, menus.maxBitrateMbps, it.stream) && audio == null && subtitleIndex == null && mediaSourceId == null && direct }
                 prefetched = null
-                val s = ready?.stream ?: service.stream(target, startMs, audio, subtitleIndex, mediaSourceId, direct = direct, remembered = remembered, maxBitrateMbps = menus.maxBitrateMbps)
+                val s = ready?.stream ?: service.stream(target, startMs, audio, subtitleIndex, mediaSourceId, direct = direct, remembered = remembered, maxBitrateMbps = menus.maxBitrateMbps, preferredAudio = settings.audioLanguage)
                 reporter.stream = s
                 player.load(s, startMs)
                 chrome.nextButton.visibility = if (target.isEpisode) View.VISIBLE else View.GONE
                 chrome.episodesButton.visibility = if (target.isEpisode && target.seriesId != null) View.VISIBLE else View.GONE
+                chrome.chaptersButton.visibility = View.GONE
+                loadChapters(target)
                 val nextLoad = launch { next = if (target.isEpisode) service.nextEpisode(target) else null }
                 launch {
                     val segments = service.segments(target.id)
@@ -211,6 +229,23 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
             }
         }
         chrome.setChrome(true)
+    }
+
+    /**
+     * Fetches [target]'s chapters, after the stream is on its way, and shows the chapters button
+     * and the marks on the seek bar when there are any. A late answer for an item no longer
+     * playing is dropped.
+     */
+    private fun loadChapters(target: MediaItem) {
+        chapters = emptyList()
+        chrome.chapterTicks.chapters = emptyList()
+        scope.launch {
+            val list = service.chapters(target.id)
+            if (item !== target || list == chapters) return@launch
+            chapters = list
+            chrome.chapterTicks.chapters = list
+            chrome.chaptersButton.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
+        }
     }
 
     private val listener = object : Player.Listener {
@@ -277,6 +312,8 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
 
     private fun fail(reason: String) {
         chrome.showSpinner(false)
+        // A stop the server sees as a failure, rather than someone leaving mid-film
+        reporter.stop(player.exo.currentPosition, failed = true)
         Toast.makeText(context, string(R.string.playback_error, reason), Toast.LENGTH_LONG).show()
         close()
     }
@@ -328,7 +365,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
         val bitrate = menus.maxBitrateMbps
         prefetchJob = scope.launch {
             val s = try {
-                service.stream(target, startMs, remembered = remembered, maxBitrateMbps = bitrate)
+                service.stream(target, startMs, remembered = remembered, maxBitrateMbps = bitrate, preferredAudio = settings.audioLanguage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -342,8 +379,8 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
 
     private fun ended() {
         episodePanel.close()
-        if (reporter.stream == null) return close()
-        reporter.stop(player.exo.duration.coerceAtLeast(0))
+        val s = reporter.stream ?: return close()
+        reporter.stop(endStopPosition(player.exo.duration, player.exo.currentPosition, s.durationMs))
         if (next == null) return close()
         // The credits may already have brought the button up, and its countdown is under way
         if (!skipper.upNextShown) skipper.showUpNext()
@@ -379,6 +416,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
     /** Puts the show's episodes over the video, which plays on behind them. */
     private fun openEpisodes() {
         if (!item.isEpisode || item.seriesId == null || episodePanel.isOpen) return
+        chapterPanel.close()
         menus.close()
         chrome.setChrome(false)
         chrome.held = true
@@ -389,6 +427,30 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
         }
     }
 
+    /** Puts the item's chapters over the video, where OK on one seeks there. */
+    private fun openChapters() {
+        if (chapters.isEmpty() || chapterPanel.isOpen) return
+        episodePanel.close()
+        menus.close()
+        chrome.setChrome(false)
+        chrome.held = true
+        // Chapters that went away with the item leave the controls as they were
+        if (!chapterPanel.open(item.headerTitle, chapters, player.exo.currentPosition)) {
+            chrome.held = false
+            chrome.setChrome(true)
+        }
+    }
+
+    /** Seeks to the next (or previous) chapter start, when the item has chapters. */
+    private fun seekChapter(next: Boolean) {
+        val exo = player.exo
+        val position = exo.currentPosition
+        val target = if (next) nextChapterStart(chapters, position) else previousChapterStart(chapters, position)
+        if (target != null) exo.seekTo(target)
+        updateProgress()
+        chrome.scheduleHide()
+    }
+
     private fun togglePause() {
         displayMatcher.dropAutoResume()
         player.exo.togglePlayback()
@@ -396,7 +458,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
 
     private fun seekBy(deltaMs: Long) {
         val exo = player.exo
-        exo.seekTo((exo.currentPosition + deltaMs).coerceIn(0, exo.duration.coerceAtLeast(0)))
+        exo.seekTo(seekTarget(exo.currentPosition, deltaMs, durationMs()))
         updateProgress()
         chrome.scheduleHide()
     }
@@ -432,8 +494,16 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
                 if (down && next != null) playNext(auto = false)
                 return true
             }
+            KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {
+                if (down) seekChapter(next = true)
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_SKIP_BACKWARD -> {
+                if (down) seekChapter(next = false)
+                return true
+            }
         }
-        if (menus.isOpen || skipper.upNextShown || episodePanel.isOpen) return false
+        if (menus.isOpen || skipper.upNextShown || episodePanel.isOpen || chapterPanel.isOpen) return false
         if (chrome.shown) {
             // Down from the row of buttons opens the episodes, as their button does
             if (down && event.repeatCount == 0 && event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN && chrome.controlsFocused && item.isEpisode && item.seriesId != null) {
@@ -465,6 +535,10 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
 
     override fun onBack(): Boolean {
         if (menus.close()) return true
+        if (chapterPanel.isOpen) {
+            chapterPanel.close()
+            return true
+        }
         if (episodePanel.isOpen) {
             episodePanel.close()
             return true

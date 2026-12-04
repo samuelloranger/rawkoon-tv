@@ -79,4 +79,10 @@ object Icon {
     const val IMAGE = "\uf03e"
     const val IMAGES = "\uf302"
     const val ELLIPSIS = "\uf141"
+    const val POWER = "\uf011"
+    const val SERVER = "\uf233"
+    const val ARROW_RIGHT = "\uf061"
+    const val CHEVRON_UP = "\uf077"
+    const val CHEVRON_DOWN = "\uf078"
+    const val EYE = "\uf06e"
 }

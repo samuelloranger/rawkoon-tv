@@ -32,6 +32,9 @@ class TrickplayLoader(private val context: Context, private val authorization: S
     }
     private val lock = Any()
 
+    /** Requests served since the last prune; the cache is checked every [PRUNE_EVERY_LOADS] of them. */
+    private var loads = 0
+
     /** The tile and thumbnail the latest request is for; a result for anything else is dropped. */
     @Volatile
     private var wanted: String? = null
@@ -50,6 +53,8 @@ class TrickplayLoader(private val context: Context, private val authorization: S
         if (key == wanted) return
         wanted = key
         worker.execute {
+            // Every so often, on the worker and before the decode, the cache gets a look
+            if (++loads % PRUNE_EVERY_LOADS == 0) prune()
             if (wanted != key) return@execute
             val bitmap = synchronized(lock) {
                 try {
@@ -100,10 +105,17 @@ class TrickplayLoader(private val context: Context, private val authorization: S
         }
     }
 
-    /** Tiles are only worth keeping while they are used: a hit refreshes the file's time, and the ones untouched for a week go. */
+    /**
+     * Tiles are only worth keeping while they are used: a hit refreshes the file's time, and the
+     * ones untouched for a week go. Past the size budget the oldest go too, so a long series
+     * browsed once can't fill the cache directory a few hundred tiles at a time. Runs on the
+     * worker every [PRUNE_EVERY_LOADS] loads rather than on each one: listing the directory costs
+     * a stat per tile.
+     */
     private fun prune() {
-        val old = System.currentTimeMillis() - 7 * 24 * 3_600_000L
-        dir.listFiles()?.filter { it.lastModified() < old }?.forEach { it.delete() }
+        val tiles = dir.listFiles()?.map { CachedTile(it.path, it.lastModified(), it.length()) } ?: return
+        val doomed = tilesToPrune(tiles, System.currentTimeMillis() - MAX_AGE_MS, PRUNE_BUDGET_BYTES)
+        doomed.forEach { File(it).delete() }
     }
 
     /** Stops the worker, aborts a tile download in flight and frees the decoders. */
@@ -114,4 +126,35 @@ class TrickplayLoader(private val context: Context, private val authorization: S
         if (workerLazy.isInitialized()) worker.shutdownNow()
         synchronized(lock) { decoders.evictAll() }
     }
+
+    private companion object {
+        /** Loads between two looks at the cache; each is at most one tile download. */
+        const val PRUNE_EVERY_LOADS = 32
+
+        /** Tiles untouched for this long go, whatever the size. */
+        const val MAX_AGE_MS = 7 * 24 * 3_600_000L
+
+        /** The cache directory's budget; ~300 tiles of a 320px grid. */
+        const val PRUNE_BUDGET_BYTES = 64L * 1024 * 1024
+    }
+}
+
+/** One file in the trickplay cache directory, as the prune sees it. */
+internal data class CachedTile(val path: String, val lastModified: Long, val bytes: Long)
+
+/**
+ * The tiles to delete from the cache: those untouched since [staleBefore], then the oldest of the
+ * rest until what stays fits [budgetBytes]. The newest survive a tight budget, since a tile is
+ * only reloaded when its thumbnail is asked for again.
+ */
+internal fun tilesToPrune(tiles: List<CachedTile>, staleBefore: Long, budgetBytes: Long): List<String> {
+    val (stale, fresh) = tiles.partition { it.lastModified < staleBefore }
+    val doomed = stale.mapTo(mutableListOf()) { it.path }
+    var keptBytes = fresh.sumOf { it.bytes }
+    for (tile in fresh.sortedBy { it.lastModified }) {
+        if (keptBytes <= budgetBytes) break
+        doomed += tile.path
+        keptBytes -= tile.bytes
+    }
+    return doomed
 }

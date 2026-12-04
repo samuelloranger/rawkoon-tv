@@ -22,6 +22,7 @@ import org.jellyfin.sdk.api.client.extensions.imageApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.remoteImageApi
 import org.jellyfin.sdk.api.client.extensions.showApi
+import org.jellyfin.sdk.api.client.extensions.suggestionApi
 import org.jellyfin.sdk.api.client.extensions.userApi
 import org.jellyfin.sdk.api.client.extensions.userDataApi
 import org.jellyfin.sdk.api.client.extensions.userViewApi
@@ -39,6 +40,7 @@ import org.jellyfin.sdk.model.api.request.GetNextUpRequest
 import org.jellyfin.sdk.model.api.request.GetResumeItemsRequest
 import org.jellyfin.sdk.model.api.request.GetSeasonsRequest
 import org.jellyfin.sdk.model.api.request.GetSimilarItemsRequest
+import org.jellyfin.sdk.model.api.request.GetSuggestionsRequest
 
 /** The SDK, set up once with this app's name and the device id Jellyfin already knows this TV by. */
 object JellyfinSdk {
@@ -63,6 +65,8 @@ object JellyfinSdk {
 class JellyfinSession(context: Context, val profile: Profile) {
     val api: ApiClient = JellyfinSdk.get(context).createApi(profile.jellyfinUrl, profile.jellyfinToken)
     val images = ImageUrls(profile.jellyfinUrl)
+
+    /** The account's server-side id; throws [InvalidJellyfinIdException] when the stored profile is damaged. */
     val userId: UUID = parseId(profile.jellyfinUserId)
     private val strings = context.applicationContext
 
@@ -87,9 +91,9 @@ class JellyfinSession(context: Context, val profile: Profile) {
     }
 
     /**
-     * The home rows: continue watching, next up, then the latest additions of each movie and show
-     * library, in the user's library order. Rows that come back empty are left out, and a row that
-     * fails is dropped on its own; the call only fails when every row did.
+     * The home rows: continue watching, next up, the account's suggestions, then the latest additions
+     * of each movie and show library, in the user's library order. Rows that come back empty are left
+     * out, and a row that fails is dropped on its own; the call only fails when every row did.
      */
     suspend fun homeRows(fetch: HomeFetch = HomeFetch()): List<HomeRow> = withContext(Dispatchers.Default) { loadHomeRows(fetch) }
 
@@ -114,6 +118,16 @@ class JellyfinSession(context: Context, val profile: Profile) {
                 HomeRow("nextup", strings.getString(R.string.row_next_up), withoutSeries(items.map { MediaItem.from(it, images) }, Prefs.nextUpHidden(strings, profile.id)), landscape = true)
             }
         }
+        val recommended = async {
+            attempt {
+                // The official client's parameters: videos, no total, in the server's own order. A
+                // server that doesn't offer suggestions fails this row alone (see [Suggestions]).
+                val items = api.suggestionApi.getSuggestions(
+                    GetSuggestionsRequest(userId = userId, mediaType = listOf(MediaType.VIDEO), limit = fetch.limit, enableTotalRecordCount = false),
+                ).content.items
+                Suggestions.row(items.map { MediaItem.from(it, images) }, strings.getString(R.string.home_recommended))
+            }
+        }
         val latest = async {
             val views = attempt {
                 api.userViewApi.getUserViews(userId = userId).content.items
@@ -132,7 +146,7 @@ class JellyfinSession(context: Context, val profile: Profile) {
                 }.awaitAll()
             }
         }
-        val results = listOf(resume.await(), nextUp.await()) + latest.await()
+        val results = listOf(resume.await(), nextUp.await(), recommended.await()) + latest.await()
         val rows = results.mapNotNull { it.getOrNull() }
         if (rows.isEmpty()) results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
         rows.filter { it.items.isNotEmpty() }
@@ -294,13 +308,26 @@ class JellyfinSession(context: Context, val profile: Profile) {
 
         private val FIELDS = listOf(ItemFields.OVERVIEW, ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.PROVIDER_IDS)
 
-        /** Jellyfin ids come with or without dashes. */
+        /**
+         * Jellyfin ids come with or without dashes. Throws [InvalidJellyfinIdException] for anything
+         * else: a damaged stored profile id would otherwise be cut to 8 characters and crash in
+         * [UUID.fromString], taking that profile's launch with it.
+         */
         fun parseId(id: String): UUID {
             val hex = id.replace("-", "")
+            if (hex.length != 32 || hex.any { it !in HEX }) throw InvalidJellyfinIdException(id)
             return UUID.fromString("${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}")
         }
+
+        private const val HEX = "0123456789abcdefABCDEF"
     }
 }
 
 /** True when the server answered 401: the session ended, so retrying can't help. */
 fun Exception.isSessionEnded() = this is InvalidStatusException && status == 401
+
+/**
+ * An id that isn't a UUID. [value] is what was stored or answered with: for a profile's own user id
+ * it means the profile is damaged and has to sign in again, since no retry can make it valid.
+ */
+class InvalidJellyfinIdException(val value: String) : Exception("Not a Jellyfin id: $value")

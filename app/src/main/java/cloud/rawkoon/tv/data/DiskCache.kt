@@ -25,18 +25,23 @@ class DiskCache(context: Context, private val fetcher: Fetcher) {
         val cached = File(dir, sha1Hex(url))
         if (hit(cached, maxAgeMs)) return cached
         val lock = locks.computeIfAbsent(cached.name) { Any() }
-        synchronized(lock) {
-            if (hit(cached, maxAgeMs)) return cached
-            // A temp file of its own: a half-written download is never visible under the final name
-            val tmp = File.createTempFile(cached.name, ".tmp", dir)
-            try {
-                fetcher.open(url, headers).use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                if (!tmp.renameTo(cached)) return null
-            } finally {
-                tmp.delete()
+        try {
+            synchronized(lock) {
+                if (hit(cached, maxAgeMs)) return cached
+                // A temp file of its own: a half-written download is never visible under the final name
+                val tmp = File.createTempFile(cached.name, ".tmp", dir)
+                try {
+                    fetcher.open(url, headers).use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                    if (!tmp.renameTo(cached)) return null
+                } finally {
+                    tmp.delete()
+                }
             }
-            // Dropped only after a success: waiters then hit the file, whereas after a failure they must keep sharing this lock
-            locks.remove(cached.name)
+        } finally {
+            // Dropped after a failure as well as a success: one entry per failed URL would never be
+            // freed. Callers already waiting hold this instance, so they still share one lock; a
+            // newer one starts over, which the failure memory above this cache keeps rare.
+            locks.remove(cached.name, lock)
         }
         trim()
         return cached

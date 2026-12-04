@@ -15,17 +15,20 @@ object DeviceCodeFlow {
     /**
      * Runs the flow against [client], calling [onCode] with every code to show, and returns the
      * token once the code is approved, or null when it is denied. A failure that lasts is thrown.
+     * [from] resumes an interrupted run on the code already on screen: a hidden screen keeps its
+     * code, and only an expired one asks for a new code.
      */
-    suspend fun run(client: RawkoonClient, onCode: (DeviceCode) -> Unit): String? =
-        run(client::requestDeviceCode, client::pollDeviceToken, onCode)
+    suspend fun run(client: RawkoonClient, onCode: (DeviceCode) -> Unit, from: DeviceCode? = null): String? =
+        run(client::requestDeviceCode, client::pollDeviceToken, onCode, from = from)
 
     internal suspend fun run(
         requestCode: suspend () -> DeviceCode,
         poll: suspend (deviceCode: String) -> DevicePoll,
         onCode: (DeviceCode) -> Unit,
         pause: suspend (Long) -> Unit = { delay(it) },
+        from: DeviceCode? = null,
     ): String? {
-        var device = requestCode()
+        var device = from ?: requestCode()
         onCode(device)
         var interval = intervalOf(device)
         var failures = 0

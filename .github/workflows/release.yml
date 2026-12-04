@@ -6,8 +6,11 @@ name: Release
 
 on:
   push:
-    # Strictly X.Y.Z: both updaters fail to parse anything else (v3.1.0-rc1) and stop offering updates.
-    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+    # A plain vX.Y.Z tag publishes a release; vX.Y.Z-beta.N / -rc.N publishes a pre-release,
+    # which only the beta channel of the updater offers.
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-(alpha|beta|rc).[0-9]+'
 
 permissions:
   contents: write
@@ -26,7 +29,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag must look like v1.2.3" >&2; exit 1; }
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "tag must look like v1.2.3 or v1.2.3-beta.1" >&2; exit 1; }
       - uses: ./.github/actions/setup
       - name: Build, test and sign
         env:
@@ -50,7 +53,10 @@ jobs:
           # Checksums are written from inside the directory so they name the bare file, as the updater expects.
           (cd out && for apk in *.apk; do sha256sum "$apk" > "$apk.sha256"; done)
           # The title must be the bare tag: the first RawkoonTV reads the release's name as its version.
-          gh release create "$TAG" out/* --title "$TAG" --generate-notes --verify-tag
+          # A pre-release tag publishes a GitHub pre-release, which only the beta channel offers.
+          EXTRA=""
+          [[ "$TAG" == *-* ]] && EXTRA="--prerelease"
+          gh release create "$TAG" out/* --title "$TAG" --generate-notes --verify-tag $EXTRA
       - name: Remove signing key
         if: always()
         run: rm -f app/build/ci.keystore

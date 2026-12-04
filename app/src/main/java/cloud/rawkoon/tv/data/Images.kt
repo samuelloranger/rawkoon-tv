@@ -131,6 +131,7 @@ class Images(context: Context, fetcher: Fetcher) {
         val startedIn = generation.get()
         var bitmap: Bitmap? = null
         var abandoned = false
+        var shortOfMemory = false
         try {
             if (!job.anyCurrent()) {
                 abandoned = true
@@ -141,16 +142,20 @@ class Images(context: Context, fetcher: Fetcher) {
                 }
             }
         } catch (e: OutOfMemoryError) {
-            // Free what can be freed and count this as a failed decode: the pool thread must survive
+            // Free what can be freed and let the job end without a picture: the pool thread must
+            // survive, and the URL gets another try on its next bind
             memory.evictAll()
             bitmap = null
+            shortOfMemory = true
         } catch (e: Exception) {
             bitmap = null
         } finally {
             // Always settle the job: a job left in the map would swallow every later load of its key
             val cleared = startedIn != generation.get()
             if (bitmap != null) memory.put(job.key, bitmap)
-            else if (!abandoned && !cleared) fail(job.url)
+            // Too little memory says nothing about the URL: leaving it out of the failure memory lets
+            // the next bind try again, while a real decode or IO error is remembered for a while
+            else if (!abandoned && !cleared && !shortOfMemory) fail(job.url)
             val result = bitmap
             // A load the clear spoiled goes through again, like an abandoned one, so its card isn't left blank
             main.post { finish(job, result, abandoned || (result == null && cleared)) }

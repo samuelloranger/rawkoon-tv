@@ -4,7 +4,6 @@
     <string name="add_profile">Ajouter</string>
     <string name="manage_profiles">Gérer les profils</string>
     <string name="done">Terminé</string>
-    <string name="remove_profile">Retirer ce profil</string>
     <string name="set_pin">Définir un NIP</string>
     <string name="remove_pin">Retirer le NIP</string>
     <string name="cancel">Annuler</string>
@@ -46,7 +45,7 @@
     <string name="pin_confirm">Entre-le à nouveau</string>
     <string name="pin_wrong">NIP incorrect</string>
     <string name="pin_mismatch">Les NIP ne correspondent pas. Recommence.</string>
-    <string name="pin_too_short">Un NIP a au moins 4 chiffres</string>
+    <string name="pin_too_short">Un NIP fait 4 chiffres</string>
 
     <string name="switch_profile">Changer de profil</string>
     <string name="nav_search">Recherche</string>
@@ -96,10 +95,12 @@
     <string name="kind_episode">Épisode</string>
     <plurals name="seasons_count">
         <item quantity="one">%d saison</item>
+        <item quantity="many">%d saisons</item>
         <item quantity="other">%d saisons</item>
     </plurals>
     <plurals name="episodes_count">
         <item quantity="one">%d épisode</item>
+        <item quantity="many">%d épisodes</item>
         <item quantity="other">%d épisodes</item>
     </plurals>
     <string name="row_seasons">Saisons (%1$d)</string>
@@ -130,7 +131,6 @@
     <string name="now_playing">En cours</string>
     <string name="episodes_now_playing">En cours · %1$s</string>
     <string name="subtitles_off">Aucun</string>
-    <string name="choice_current">✓  %1$s</string>
     <string name="time_remaining">−%1$s</string>
     <string name="playback_error">Impossible de lire cette vidéo (%1$s).</string>
     <string name="rewind">Reculer de %1$d secondes</string>

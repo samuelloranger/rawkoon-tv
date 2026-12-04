@@ -41,6 +41,18 @@ class UpdateTest {
     }
 
     @Test
+    fun preReleasesSitBetweenTheOldStableAndTheirOwnRelease() {
+        assertTrue(Versions.isNewer("4.9.0-beta.1", "4.8.4"))
+        assertTrue(Versions.isNewer("4.9.0-beta.2", "4.9.0-beta.1"))
+        assertTrue(Versions.isNewer("4.9.0-rc.1", "4.9.0-beta.9"))
+        assertFalse(Versions.isNewer("4.9.0-beta.1", "4.9.0"))
+        assertTrue(Versions.isNewer("4.9.0", "4.9.0-rc.1"))
+        assertFalse(Versions.isNewer("4.9.0-beta.1", "4.9.0-beta.1"))
+        // The strict core parser still refuses a suffix; only the comparison knows about them
+        assertNull(Versions.parse("4.9.0-beta.1"))
+    }
+
+    @Test
     fun parsesAGitHubReleaseForTheFirstSupportedAbi() {
         val release = Release.fromGitHub(payload(), listOf("arm64-v8a", "armeabi-v7a"))!!
         assertEquals("3.1.0", release.version)

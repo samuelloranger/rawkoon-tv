@@ -6,6 +6,9 @@ import android.view.View
 import android.widget.Toast
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.Trailer
+import cloud.rawkoon.tv.jellyfin.chooseTrailer
+import cloud.rawkoon.tv.jellyfin.trailers
 import cloud.rawkoon.tv.rawkoon.RawkoonHome
 import cloud.rawkoon.tv.rawkoon.ShelfForbidden
 import cloud.rawkoon.tv.rawkoon.ShelfMembership
@@ -21,20 +24,26 @@ import org.jellyfin.sdk.model.api.ImageType
 
 /** What a card's menu can do with its item. */
 enum class CardAction {
-    PLAY, RESUME, START_OVER, MARK_WATCHED, MARK_UNWATCHED, ADD_FAVORITE, REMOVE_FAVORITE, ADD_TO_LIST, REMOVE_FROM_LIST, GO_TO_SHOW,
-    CHANGE_POSTER, CHANGE_BACKGROUND, ADD_TO_SHELF,
+    PLAY, RESUME, START_OVER, TRAILER, MARK_WATCHED, MARK_UNWATCHED, ADD_FAVORITE, REMOVE_FAVORITE, ADD_TO_LIST, REMOVE_FROM_LIST, GO_TO_SHOW,
+    CHANGE_POSTER, CHANGE_BACKGROUND, CHANGE_LOGO, ADD_TO_SHELF,
 }
 
 /**
  * The actions a card's menu offers for [item], in order: play or resume (and start over) for what
- * plays on its own, watched and favorite for anything in the library, "My list" for a movie or a
- * show when [inList] is known (null: no Rawkoon, or no TMDB id), and the show for an episode or a
- * season. With [canEditArt] (a server administrator) a movie or show can change its poster and
- * background, a season its poster; with [canEditShelves] (a Rawkoon administrator) a library movie
- * or show can join a shelf. A TMDB title from Rawkoon is not in the library: only "My list"
- * applies to it.
+ * plays on its own, the trailer when [hasTrailer] says the title has one, watched and favorite for
+ * anything in the library, "My list" for a movie or a show when [inList] is known (null: no
+ * Rawkoon, or no TMDB id), and the show for an episode or a season. With [canEditArt] (a server
+ * administrator) a movie or show can change its poster, background and logo, a season its poster;
+ * with [canEditShelves] (a Rawkoon administrator) a library movie or show can join a shelf. A TMDB
+ * title from Rawkoon is not in the library: only "My list" applies to it.
  */
-fun cardActions(item: MediaItem, inList: Boolean?, canEditArt: Boolean = false, canEditShelves: Boolean = false): List<CardAction> = buildList {
+fun cardActions(
+    item: MediaItem,
+    inList: Boolean?,
+    canEditArt: Boolean = false,
+    canEditShelves: Boolean = false,
+    hasTrailer: Boolean = false,
+): List<CardAction> = buildList {
     val list = when (inList) {
         true -> CardAction.REMOVE_FROM_LIST
         false -> CardAction.ADD_TO_LIST
@@ -54,6 +63,8 @@ fun cardActions(item: MediaItem, inList: Boolean?, canEditArt: Boolean = false, 
             add(CardAction.PLAY)
         }
     }
+    // A season and an episode have no trailer of their own: the show's is on the show
+    if (hasTrailer && (kind == MediaItem.Kind.MOVIE || kind == MediaItem.Kind.SERIES)) add(CardAction.TRAILER)
     add(if (item.played) CardAction.MARK_UNWATCHED else CardAction.MARK_WATCHED)
     add(if (item.favorite) CardAction.REMOVE_FAVORITE else CardAction.ADD_FAVORITE)
     if (kind == MediaItem.Kind.MOVIE || kind == MediaItem.Kind.SERIES) {
@@ -65,6 +76,8 @@ fun cardActions(item: MediaItem, inList: Boolean?, canEditArt: Boolean = false, 
     if (canEditArt && kind != MediaItem.Kind.EPISODE) {
         add(CardAction.CHANGE_POSTER)
         if (kind != MediaItem.Kind.SEASON) add(CardAction.CHANGE_BACKGROUND)
+        // Seasons and episodes are drawn with the show's logo: only the show has one to change
+        if (kind == MediaItem.Kind.MOVIE || kind == MediaItem.Kind.SERIES) add(CardAction.CHANGE_LOGO)
     }
 }
 
@@ -105,6 +118,9 @@ class CardMenus(private val screen: RailScreen) {
     /** Whether the Rawkoon account may edit shelves; null until the bootstrap or a refused call says. */
     private var shelvesAdmin: Boolean? = null
     private var shelvesBusy = false
+
+    /** What each title's trailers are, by item id: a menu asks once per title, then knows whether to offer one. */
+    private val trailerCache = mutableMapOf<String, List<Trailer>>()
 
     init {
         // Asked once, ahead of the first long-press: the art entries only show for an administrator
@@ -156,13 +172,15 @@ class CardMenus(private val screen: RailScreen) {
         val key = listKey(item).takeIf { CardAction.ADD_TO_LIST !in skip }
         val api = rawkoon()
         val known = key?.let { k -> freshWatchlist()?.let { k in it } }
-        val entries = cardActions(item, known, screen.session.canEditArt == true, shelvesAdmin == true)
-            .filter { it !in skip }.map { entry(it, item, key, changed, card) } + extras
+        val trailers = trailerCache[item.id]
+        val entries = cardActions(item, known, screen.session.canEditArt == true, shelvesAdmin == true, hasTrailer = !trailers.isNullOrEmpty())
+            .filter { it !in skip }.map { entry(it, item, key, changed, trailers.orEmpty(), card) } + extras
         val lookUp = key != null && api != null && known == null
         if (entries.isEmpty() && !lookUp) return
         // A title whose only action is "My list" waits for the list: an empty menu would only flash
         val shown = if (entries.isNotEmpty()) show(card, item, entries) else null
         if (shown != null && screen.session.canEditArt == null) addArtWhenKnown(shown, item, key, changed)
+        if (shown != null) addTrailerWhenKnown(shown, item)
         if (!lookUp) return
         val edits = RawkoonHome.watchlistEdits
         screen.scope.launch {
@@ -191,6 +209,27 @@ class CardMenus(private val screen: RailScreen) {
         if (art.isEmpty()) return
         screen.scope.launch {
             if (screen.session.loadCanEditArt() == true) art.forEach { shown.add(entry(it, item, key, changed)) }
+        }
+    }
+
+    /**
+     * A movie's or a show's trailer costs its own read: the entry joins the menu once the server
+     * says there is one, like the artwork entries above. A title read once is not asked again.
+     */
+    private fun addTrailerWhenKnown(shown: CardMenu, item: MediaItem) {
+        if (item.kind != MediaItem.Kind.MOVIE && item.kind != MediaItem.Kind.SERIES) return
+        if (trailerCache.containsKey(item.id)) return
+        screen.scope.launch {
+            val found = try {
+                screen.session.trailers(item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            trailerCache[item.id] = found
+            val trailer = chooseTrailer(found) ?: return@launch
+            shown.add(CardMenu.Entry(Icon.FILM, screen.string(R.string.title_trailer)) { openTrailer(screen.activity, screen.session, trailer) })
         }
     }
 
@@ -294,12 +333,22 @@ class CardMenus(private val screen: RailScreen) {
         }
     }
 
-    private fun entry(action: CardAction, item: MediaItem, key: ListKey?, changed: Changed, shelfAnchor: View? = null): CardMenu.Entry {
+    private fun entry(
+        action: CardAction,
+        item: MediaItem,
+        key: ListKey?,
+        changed: Changed,
+        trailers: List<Trailer> = emptyList(),
+        shelfAnchor: View? = null,
+    ): CardMenu.Entry {
         fun e(glyph: String, text: Int, run: () -> Unit) = CardMenu.Entry(glyph, screen.string(text), run)
         return when (action) {
             CardAction.PLAY -> e(Icon.PLAY, R.string.play) { play(item) }
             CardAction.RESUME -> e(Icon.PLAY, R.string.resume) { play(item) }
             CardAction.START_OVER -> e(Icon.REWIND, R.string.card_start_over) { play(item.copy(resumeMs = 0, progress = null)) }
+            CardAction.TRAILER -> e(Icon.FILM, R.string.title_trailer) {
+                chooseTrailer(trailers)?.let { openTrailer(screen.activity, screen.session, it) }
+            }
             CardAction.MARK_WATCHED -> e(Icon.CHECK, R.string.card_mark_watched) { setPlayed(item, true, changed) }
             CardAction.MARK_UNWATCHED -> e(Icon.EYE_SLASH, R.string.card_mark_unwatched) { setPlayed(item, false, changed) }
             CardAction.ADD_FAVORITE -> e(Icon.HEART, R.string.card_add_favorite) { setFavorite(item, true, changed) }
@@ -309,6 +358,7 @@ class CardMenus(private val screen: RailScreen) {
             CardAction.GO_TO_SHOW -> e(Icon.TV, R.string.card_go_to_show) { goToShow(item) }
             CardAction.CHANGE_POSTER -> e(Icon.IMAGE, R.string.card_change_poster) { changeArt(item, ImageType.PRIMARY, changed) }
             CardAction.CHANGE_BACKGROUND -> e(Icon.IMAGES, R.string.card_change_background) { changeArt(item, ImageType.BACKDROP, changed) }
+            CardAction.CHANGE_LOGO -> e(Icon.PEN, R.string.title_change_logo) { changeArt(item, ImageType.LOGO, changed) }
             CardAction.ADD_TO_SHELF -> e(Icon.PLUS, R.string.rk_shelf_add) { shelfAnchor?.let { openShelves(it, item) } }
         }
     }
@@ -375,7 +425,7 @@ class CardMenus(private val screen: RailScreen) {
     private fun changeArt(item: MediaItem, type: ImageType, changed: Changed) {
         screen.activity.push(
             ArtworkScreen(screen.activity, screen.session, item, type) { updated ->
-                changed(item.id) { it.copy(posterUrl = updated.posterUrl, thumbUrl = updated.thumbUrl, backdropUrl = updated.backdropUrl) }
+                changed(item.id) { it.copy(posterUrl = updated.posterUrl, thumbUrl = updated.thumbUrl, backdropUrl = updated.backdropUrl, logoUrl = updated.logoUrl) }
                 screen.onCardChanged(rawkoon = false)
             },
         )

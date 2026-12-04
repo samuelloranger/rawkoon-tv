@@ -7,6 +7,9 @@ import cloud.rawkoon.tv.jellyfin.Details
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaInfo
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.Trailer
+import cloud.rawkoon.tv.jellyfin.chooseTrailer
+import cloud.rawkoon.tv.jellyfin.trailers
 import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
 import cloud.rawkoon.tv.rawkoon.RawkoonHome
@@ -40,6 +43,10 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
     private val block = TitleBlock(context, app.images) { alive }
     private val actions = ActionBar(this)
     private var item = start
+    /** What the last read said: the genres and studio its chips and tags are worded with. */
+    private var lastDetails: Details? = null
+    /** The trailer the page offers, when the title has one. */
+    private var trailer: Trailer? = null
     /** A show's files across its episodes; a movie's file comes with the item. */
     private var showMedia: MediaInfo? = null
     private var loadJob: Job? = null
@@ -55,12 +62,15 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
         content.addView(page, fill())
         block.setActions(actions.view)
         actions.onWatchlist = ::toggleWatchlist
+        actions.onTrailer = { trailer?.let { openTrailer(activity, session, it) } }
         // New artwork from "…" shows on the page at once; the toggles leave the image URLs alone
         actions.onChanged = { id, change ->
             if (id == item.id) {
                 val updated = change(item)
                 if (updated.posterUrl != item.posterUrl) block.setPoster(updated.posterUrl, fillWidth = true)
                 if (updated.backdropUrl != item.backdropUrl) backdrop.show(backdropRequest(updated.backdropUrl))
+                // A new logo is the whole top block worded again: the logo's box is fixed, its image is not
+                if (updated.logoUrl != item.logoUrl) block.bind(updated.title, updated.logoUrl, metaChips(updated, lastDetails), tags(lastDetails), updated.overview)
                 item = updated
             }
         }
@@ -73,11 +83,15 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
     /** Fills the top block; [details] adds the genres, the studio and a show's span when it arrives. */
     private fun showItem(item: MediaItem, details: Details?) {
         this.item = item
+        this.lastDetails = details
         block.setPoster(item.posterUrl, fillWidth = true)
-        val tags = details?.genres.orEmpty().map { Chip.Outline(it) } + listOfNotNull(details?.studio?.let { Chip.Text(it) })
-        block.bind(item.title, item.logoUrl, metaChips(item, details), tags, item.overview)
+        block.bind(item.title, item.logoUrl, metaChips(item, details), tags(details), item.overview)
         actions.bind(item)
     }
+
+    /** The genres and the studio, as the chips under the logo. */
+    private fun tags(details: Details?): List<Chip> =
+        details?.genres.orEmpty().map { Chip.Outline(it) } + listOfNotNull(details?.studio?.let { Chip.Text(it) })
 
     private fun metaChips(item: MediaItem, details: Details?): List<Chip> = buildList {
         val show = item.kind == MediaItem.Kind.SERIES
@@ -100,10 +114,14 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             val seasons = async { if (start.kind == MediaItem.Kind.SERIES) session.seasons(start.id) else emptyList() }
             val next = async { if (start.kind == MediaItem.Kind.SERIES) runCatching { session.nextEpisode(start.id) }.getOrNull() else null }
             val similar = async { runCatching { session.similar(start.id) }.getOrDefault(emptyList()) }
+            val trailerList = async { runCatching { session.trailers(start.id) }.getOrDefault(emptyList()) }
             val d = details.await()
             showItem(d.item, d)
             actions.next = next.await()
             actions.bind(d.item)
+            // A title without one keeps the button hidden rather than opening an empty page
+            trailer = chooseTrailer(trailerList.await())
+            actions.showTrailer(trailer != null)
             loadWatchlist(d)
             backdrop.show(backdropRequest(d.item.backdropUrl))
             addRows(d, seasons.await(), similar.await())
@@ -205,16 +223,35 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
 
     override fun onLive(kinds: Set<LiveKind>) = refresh()
 
-    /** Reads the title again for the progress, the checks and the episode to play next; the rows under it stay. */
+    /**
+     * Reads the title again for the progress, the checks and the episode to play next; the rows
+     * under it stay. The three steps stand on their own: a failed next-episode read keeps the
+     * details just read and the episode the page already had, rather than dropping both.
+     */
     private fun refresh() {
         refreshJob?.cancel()
         refreshJob = scope.launch {
-            runCatching {
-                app.awaitStop()
-                val d = session.details(start.id)
-                actions.next = if (start.kind == MediaItem.Kind.SERIES) session.nextEpisode(start.id) else null
-                item = d.item
-                actions.bind(d.item)
+            app.awaitStop()
+            val d = try {
+                session.details(start.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            item = d.item
+            actions.bind(d.item)
+            if (start.kind != MediaItem.Kind.SERIES) {
+                actions.next = null
+                return@launch
+            }
+            actions.next = try {
+                session.nextEpisode(start.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The episode the page had is still the best guess; the next refresh asks again
+                actions.next
             }
         }
     }

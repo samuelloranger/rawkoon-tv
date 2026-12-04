@@ -26,6 +26,13 @@ val gitTag: String = providers.exec {
 val semver = gitTag.removePrefix("v").split('.', '-').take(3).map { it.toIntOrNull() ?: 0 }
 
 /**
+ * The tag as a version name, pre-release suffix included (`4.9.0-beta.2`), so the beta channel can
+ * tell its builds apart. Anything that is not a plain or pre-release version falls back to the core.
+ */
+private val VERSION_NAME = Regex("""\d+\.\d+\.\d+(-(alpha|beta|rc)\.\d+)?""")
+val versionNameText = gitTag.removePrefix("v").takeIf { VERSION_NAME.matches(it) } ?: semver.joinToString(".")
+
+/**
  * Release signing, from a directory named by the `rawkoontv.signingDir` Gradle property (local)
  * holding release.jks and signing.env, else from the CI secrets (SIGNING_KEY is the base64
  * keystore, written next to the build outputs). The property wins so a stray SIGNING_KEY in a
@@ -68,7 +75,7 @@ android {
         targetSdk = 36
         // Far above the first RawkoonTV's codes (one per tag), so the update always goes forward.
         versionCode = (semver[0] * 10_000 + semver[1] * 100 + semver[2]).coerceAtLeast(1)
-        versionName = semver.joinToString(".")
+        versionName = versionNameText
         manifestPlaceholders["appLabel"] = "@string/app_name"
     }
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
+import java.lang.ref.WeakReference
 
 /**
  * Scales a focusable view up and fades its ring in; both are render properties, so focus never
@@ -72,7 +73,12 @@ object KeyHold {
 
     /** The arrow pressed last: only its release ends the hold, not that of one pressed before it. */
     private var key = 0
-    private var waiting: FocusMotion? = null
+
+    /**
+     * Weak: a view torn down while its arrow is still held would otherwise stay reachable from this
+     * process-wide object.
+     */
+    private var waiting: WeakReference<FocusMotion>? = null
 
     fun track(event: KeyEvent) = track(event.keyCode, event.action, event.repeatCount)
 
@@ -91,12 +97,12 @@ object KeyHold {
     fun reset() {
         held = false
         key = 0
-        waiting?.released()
+        waiting?.get()?.released()
         waiting = null
     }
 
     internal fun liftOnRelease(motion: FocusMotion) {
-        waiting = motion
+        waiting = WeakReference(motion)
     }
 }
 

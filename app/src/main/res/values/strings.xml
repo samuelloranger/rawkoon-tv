@@ -8,7 +8,6 @@
     <string name="add_profile">Add</string>
     <string name="manage_profiles">Manage profiles</string>
     <string name="done">Done</string>
-    <string name="remove_profile">Remove this profile</string>
     <string name="set_pin">Set a PIN</string>
     <string name="remove_pin">Remove the PIN</string>
     <string name="cancel">Cancel</string>
@@ -50,7 +49,7 @@
     <string name="pin_confirm">Enter it again</string>
     <string name="pin_wrong">Wrong PIN</string>
     <string name="pin_mismatch">The PINs don\'t match. Start over.</string>
-    <string name="pin_too_short">A PIN has at least 4 digits</string>
+    <string name="pin_too_short">A PIN is 4 digits</string>
 
     <string name="switch_profile">Switch profile</string>
     <string name="nav_search">Search</string>
@@ -136,7 +135,6 @@
     <string name="now_playing">Now playing</string>
     <string name="episodes_now_playing">Now playing · %1$s</string>
     <string name="subtitles_off">Off</string>
-    <string name="choice_current">✓  %1$s</string>
     <string name="time_remaining">−%1$s</string>
     <string name="playback_error">Couldn\'t play this video (%1$s).</string>
     <string name="rewind">Back %1$d seconds</string>

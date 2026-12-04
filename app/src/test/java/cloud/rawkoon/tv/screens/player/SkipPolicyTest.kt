@@ -105,4 +105,29 @@ class SkipPolicyTest {
     fun `an unknown duration keeps the position`() {
         assertEquals(2_450_000L, advanceStopPosition(2_450_000, 0, auto = true, upNextShown = false, segments = listOf(outro)))
     }
+
+    @Test
+    fun `a skip stays inside a known duration`() {
+        assertEquals(110_000L, seekTarget(100_000, 10_000, 600_000))
+        assertEquals(90_000L, seekTarget(100_000, -10_000, 600_000))
+        assertEquals(600_000L, seekTarget(595_000, 10_000, 600_000))
+        assertEquals(0L, seekTarget(5_000, -10_000, 600_000))
+    }
+
+    @Test
+    fun `without a duration a skip only stops at the start`() {
+        // C.TIME_UNSET and a live stream's own "no duration" both read as a non-positive duration:
+        // clamping against them would pin every skip to 0
+        assertEquals(110_000L, seekTarget(100_000, 10_000, 0))
+        assertEquals(40_000L, seekTarget(30_000, 10_000, 0))
+        assertEquals(90_000L, seekTarget(100_000, -10_000, 0))
+    }
+
+    @Test
+    fun `the end of an item reports its duration, the stream's, or the playhead`() {
+        assertEquals(2_700_000L, endStopPosition(2_700_000, 2_690_000, streamDurationMs = null))
+        assertEquals(2_700_000L, endStopPosition(0, 2_690_000, streamDurationMs = 2_700_000))
+        assertEquals(2_690_000L, endStopPosition(0, 2_690_000, streamDurationMs = null))
+        assertEquals(0L, endStopPosition(0, -5, streamDurationMs = 0))
+    }
 }

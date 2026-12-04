@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Gérer un profil depuis « Qui regarde ? » -->
+    <string name="prof_rename">Renommer</string>
+    <string name="prof_rename_title">Renommer le profil</string>
+    <string name="prof_rename_hint">Le nom affiché sur cette télé. Le compte Jellyfin garde le sien.</string>
+    <string name="prof_name_label">Nom du profil</string>
+    <string name="prof_name_blank">Entre un nom.</string>
+    <string name="prof_save">Enregistrer</string>
+    <string name="prof_avatar">Changer l\'avatar</string>
+    <string name="prof_avatar_title">Choisir un avatar</string>
+    <string name="prof_avatar_hint">Affiché sur cette télé seulement. La photo du serveur ne change pas.</string>
+    <string name="prof_avatar_server">Photo du serveur</string>
+    <string name="prof_avatar_preset">Avatar %1$d</string>
+    <string name="prof_move_left">Déplacer à gauche</string>
+    <string name="prof_move_right">Déplacer à droite</string>
+    <string name="prof_sign_out">Se déconnecter</string>
+
+    <!-- Un NIP essayé trop souvent -->
+    <string name="prof_pin_wait">Trop d\'essais. Réessaie dans %1$d s.</string>
+
+    <!-- Réglages -->
+    <string name="prof_preferred_audio">Langue audio préférée</string>
+    <string name="prof_update_channel">Canal de mise à jour</string>
+    <string name="prof_channel_stable">Stable</string>
+    <string name="prof_channel_beta">Bêta</string>
+
+    <!-- Un profil dont la connexion enregistrée est inutilisable -->
+    <string name="prof_damaged">La connexion enregistrée de ce profil est endommagée. Reconnectez-vous pour l\'utiliser.</string>
+    <string name="prof_sign_in_again">Se reconnecter</string>
+</resources>

@@ -2,8 +2,10 @@ package cloud.rawkoon.tv.data
 
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteException
 import java.io.File
 import java.time.ZonedDateTime
+import java.util.Locale
 
 /**
  * The first RawkoonTV (same app id, same signing key) kept its Jellyfin users in a Room
@@ -26,56 +28,86 @@ object LegacyImport {
     data class OldRawkoon(val url: String, val token: String, val userName: String, val userId: String)
 
     /**
-     * Marked done once the old data was read, or turned out unreadable: a damaged old file would
-     * otherwise be retried on every launch, and signing in again is the fallback. A failure writing
-     * the new profiles leaves it unmarked, so the next launch tries again.
+     * Marked done once the old data was read, or turned out corrupt or from another schema: a damaged
+     * file that retrying can never read would otherwise be looked at on every launch, and signing in
+     * again is the fallback. A database that was only locked, unreadable or on a medium that came back
+     * later leaves it unmarked, so the next launch tries again; so does a failure writing the profiles.
      */
     fun run(context: Context, store: ProfileStore): Int {
         val prefs = Prefs.of(context)
         if (prefs.getBoolean(DONE, false)) return 0
-        val old = runCatching { readOld(context) }.getOrNull()
-        val profiles = old?.let { (users, rawkoon) -> toProfiles(users, rawkoon) }.orEmpty()
+        val old = when (val read = readOld(context)) {
+            is OldRead.Found -> read
+            OldRead.Retry -> return 0
+        }
+        val profiles = toProfiles(old.users, old.rawkoon)
         val saved = runCatching {
-            old?.second?.url?.takeIf { it.isNotBlank() }?.let { Prefs.setRawkoonUrl(context, it) }
+            old.rawkoon?.url?.takeIf { it.isNotBlank() }?.let { Prefs.setRawkoonUrl(context, it) }
             profiles.forEach { store.save(it) }
         }.isSuccess
         if (saved) prefs.edit().putBoolean(DONE, true).apply()
         return if (saved) profiles.size else 0
     }
 
-    private fun readOld(context: Context): Pair<List<OldUser>, OldRawkoon?> {
-        val database = context.getDatabasePath("wholphin")
-        val users = if (database.isFile) readUsers(database) else emptyList()
-        val rawkoon = File(context.filesDir, "datastore/rawkoon_settings.pb").takeIf { it.isFile }
-            ?.let { runCatching { parseRawkoon(it.readBytes()) }.getOrNull() }
-        return users to rawkoon
+    /** What reading the old files gave: their content, or a reason to try again on the next launch. */
+    private sealed interface OldRead {
+        data class Found(val users: List<OldUser>, val rawkoon: OldRawkoon?) : OldRead
+
+        /** The database was locked, unreadable or on a volume that may come back: not the file's fault. */
+        data object Retry : OldRead
     }
 
-    private fun readUsers(file: File): List<OldUser> = try {
-        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-            db.rawQuery(
-                "select u.id, u.name, u.accessToken, u.pin, u.lastUsed, s.url from users u " +
-                    "join servers s on s.id = u.serverId where u.accessToken is not null and u.accessToken != ''",
-                null,
-            ).use { c ->
-                buildList {
-                    while (c.moveToNext()) {
-                        add(
-                            OldUser(
-                                id = c.getString(0),
-                                name = c.getString(1) ?: "",
-                                token = c.getString(2),
-                                pin = c.getString(3)?.takeIf { it.isNotBlank() },
-                                serverUrl = c.getString(5),
-                                lastUsed = parseTime(c.getString(4)),
-                            ),
-                        )
-                    }
-                }
-            }
+    private fun readOld(context: Context): OldRead {
+        val users = when (val read = readUsers(context.getDatabasePath("wholphin"))) {
+            is UsersRead.Users -> read.users
+            UsersRead.Retry -> return OldRead.Retry
         }
-    } catch (e: Exception) {
-        emptyList()
+        val rawkoon = File(context.filesDir, "datastore/rawkoon_settings.pb").takeIf { it.isFile }
+            ?.let { runCatching { parseRawkoon(it.readBytes()) }.getOrNull() }
+        return OldRead.Found(users, rawkoon)
+    }
+
+    /** The old database's users, or [UsersRead.Retry] when it couldn't be read this time. */
+    private sealed interface UsersRead {
+        data class Users(val users: List<OldUser>) : UsersRead
+
+        data object Retry : UsersRead
+    }
+
+    private fun readUsers(file: File): UsersRead {
+        if (!file.isFile) return UsersRead.Users(emptyList())
+        return try {
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery(
+                    "select u.id, u.name, u.accessToken, u.pin, u.lastUsed, s.url from users u " +
+                        "join servers s on s.id = u.serverId where u.accessToken is not null and u.accessToken != ''",
+                    null,
+                ).use { c ->
+                    buildList {
+                        while (c.moveToNext()) {
+                            add(
+                                OldUser(
+                                    id = c.getString(0),
+                                    name = c.getString(1) ?: "",
+                                    token = c.getString(2),
+                                    pin = c.getString(3)?.takeIf { it.isNotBlank() },
+                                    serverUrl = c.getString(5),
+                                    lastUsed = parseTime(c.getString(4)),
+                                ),
+                            )
+                        }
+                    }
+                }.let(UsersRead::Users)
+            }
+        } catch (e: SQLiteException) {
+            // Another schema or a damaged file has nothing to import, ever; a lock or a missing
+            // volume is worth another try, so only the messages that mean the former mark it done
+            if (isDamagedDatabase(e.message)) UsersRead.Users(emptyList()) else UsersRead.Retry
+        } catch (e: Exception) {
+            // SQLite fields a locked file's error as InvalidOperationException on some systems, and an
+            // IO error says nothing about the file's content: ask again next launch
+            UsersRead.Retry
+        }
     }
 
     /**
@@ -146,4 +178,14 @@ object LegacyImport {
     }
 
     private const val DONE = "legacy:imported"
+}
+
+/**
+ * True when a SQLite error says the file itself is unusable — not a database, encrypted, or missing
+ * the old tables — so importing from it again can never succeed. A lock, a permission error or a
+ * volume that isn't mounted yet says nothing about the content and must be retried.
+ */
+internal fun isDamagedDatabase(message: String?): Boolean {
+    val text = message?.lowercase(Locale.ROOT) ?: return false
+    return "not a database" in text || "file is encrypted" in text || "no such table" in text || "no such column" in text
 }
