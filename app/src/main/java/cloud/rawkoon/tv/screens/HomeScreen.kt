@@ -23,6 +23,7 @@ import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
 import cloud.rawkoon.tv.jellyfin.playsRightAway
 import cloud.rawkoon.tv.jellyfin.isSessionEnded
+import cloud.rawkoon.tv.playback.PlaybackService
 import cloud.rawkoon.tv.rawkoon.RawkoonException
 import cloud.rawkoon.tv.rawkoon.RawkoonHome
 import cloud.rawkoon.tv.rawkoon.RawkoonDiscover
@@ -113,6 +114,8 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
             topMargin = context.dp(52)
             marginEnd = context.dp(32 - Tokens.RING_INSET)
         })
+        // Say once per session that other Jellyfin apps may drive this TV, and which commands it has
+        scope.launch { PlaybackService(context, session).reportCapabilities() }
         load()
     }
 

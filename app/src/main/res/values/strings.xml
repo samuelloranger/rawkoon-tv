@@ -137,6 +137,7 @@
     <string name="subtitles_off">Off</string>
     <string name="time_remaining">−%1$s</string>
     <string name="playback_error">Couldn\'t play this video (%1$s).</string>
+    <string name="remote_play_failed">Couldn\'t start that title from the other device.</string>
     <string name="rewind">Back %1$d seconds</string>
     <string name="forward">Forward %1$d seconds</string>
     <string name="play_pause">Play or pause</string>

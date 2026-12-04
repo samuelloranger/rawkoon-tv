@@ -30,6 +30,9 @@ class ProgressReporter(
     var started = false
         private set
 
+    /** True while a progress report is on its way: a burst of seeks posts one, not one per key. */
+    private var reporting = false
+
     private val timer = object : Runnable {
         override fun run() {
             progress()
@@ -47,7 +50,10 @@ class ProgressReporter(
         val s = stream ?: return false
         if (started) return false
         started = true
-        scope.launch { service.reportStart(s, exo.currentPosition, !exo.playWhenReady) }
+        // Snapshot before launching: a report must carry the state it was made for, not a later one
+        val position = exo.currentPosition
+        val paused = !exo.playWhenReady
+        scope.launch { service.reportStart(s, position, paused) }
         main.removeCallbacks(timer)
         main.postDelayed(timer, REPORT_MS)
         return true
@@ -55,8 +61,19 @@ class ProgressReporter(
 
     fun progress() {
         val s = stream ?: return
-        if (!started) return
-        scope.launch { service.reportProgress(s, exo.currentPosition, !exo.playWhenReady) }
+        if (!started || reporting) return
+        reporting = true
+        // A remote pause and the tick can race: the position and pause state are read together here
+        val position = exo.currentPosition
+        val paused = !exo.playWhenReady
+        scope.launch {
+            try {
+                service.reportProgress(s, position, paused)
+            } finally {
+                // A later tick or command reports again with the state it sees then
+                reporting = false
+            }
+        }
     }
 
     /**

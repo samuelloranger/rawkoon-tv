@@ -37,6 +37,9 @@ import cloud.rawkoon.tv.ui.whileAttachedOnFocusChange
 abstract class RailScreen(activity: MainActivity, val session: JellyfinSession, val active: Destination) : Screen(activity) {
     final override val view = FrameLayout(context)
 
+    /** Every rail page shows its profile's library, so another app may control the TV through it. */
+    override val remoteSession: JellyfinSession get() = session
+
     /** The backdrop and the page's content: what moves between rail pages, under a rail and a clock that stay put. */
     final override val stage = FrameLayout(context).noClip()
     protected val backdrop = Backdrop(context, app.images.disk)

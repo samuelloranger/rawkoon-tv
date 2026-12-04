@@ -1,13 +1,18 @@
 package cloud.rawkoon.tv
 
 import android.content.Context
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.widget.Toast
+import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
+import cloud.rawkoon.tv.live.RemoteCommand
+import cloud.rawkoon.tv.screens.HomeScreen
+import cloud.rawkoon.tv.screens.SearchScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -16,6 +21,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import org.jellyfin.sdk.model.api.GeneralCommand
+import org.jellyfin.sdk.model.api.GeneralCommandType
 
 /**
  * One page of the app. Pages are plain views on a stack in [MainActivity]: the ones below stay
@@ -103,6 +110,62 @@ abstract class Screen(val activity: MainActivity) {
 
     /** Which live events reload this page while it is on top; [LivePage.OTHER] opens no socket for it. */
     open val livePage: LivePage get() = LivePage.OTHER
+
+    /**
+     * The Jellyfin session this page shows, when another app may control the TV through it: a rail
+     * page's profile session, the player's. Pages without one (profiles, settings) close the socket.
+     */
+    open val remoteSession: JellyfinSession? get() = null
+
+    /**
+     * Another app asked this TV to do something over Jellyfin's socket. The device-wide commands are
+     * handled here, so volume, Home, search and Back work on every page; the player handles the rest.
+     */
+    open fun onRemoteCommand(command: RemoteCommand) {
+        if (command is RemoteCommand.General) onGeneralCommand(command.command)
+    }
+
+    /** The keys a remote can press on any page; sent by another Jellyfin app, not by the TV remote. */
+    protected open fun onGeneralCommand(command: GeneralCommand) {
+        when (command.name) {
+            GeneralCommandType.VOLUME_UP -> adjustVolume(AudioManager.ADJUST_RAISE)
+            GeneralCommandType.VOLUME_DOWN -> adjustVolume(AudioManager.ADJUST_LOWER)
+            GeneralCommandType.MUTE -> adjustVolume(AudioManager.ADJUST_MUTE)
+            GeneralCommandType.UNMUTE -> adjustVolume(AudioManager.ADJUST_UNMUTE)
+            GeneralCommandType.TOGGLE_MUTE -> adjustVolume(AudioManager.ADJUST_TOGGLE_MUTE)
+            GeneralCommandType.DISPLAY_MESSAGE -> showRemoteMessage(command.arguments)
+            GeneralCommandType.GO_HOME -> activity.popTo { it is HomeScreen }
+            GeneralCommandType.GO_TO_SEARCH -> goToSearch()
+            GeneralCommandType.SELECT -> activity.pressKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            GeneralCommandType.BACK -> activity.pressKey(KeyEvent.KEYCODE_BACK)
+            else -> {}
+        }
+    }
+
+    private fun adjustVolume(direction: Int) {
+        activity.getSystemService(AudioManager::class.java)
+            ?.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+    }
+
+    /** Jellyfin's "display a message": a toast, since the TV has nowhere else to put a timed notice. */
+    private fun showRemoteMessage(arguments: Map<String, String>?) {
+        fun value(name: String) = arguments?.entries?.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value?.takeIf { it.isNotBlank() }
+        val text = value("Text") ?: return
+        val header = value("Header")
+        Toast.makeText(context, if (header == null) text else "$header\n$text", Toast.LENGTH_LONG).show()
+    }
+
+    /** Search: the page already open keeps its query and takes the field again, else search opens over home. */
+    private fun goToSearch() {
+        val jellyfin = remoteSession ?: return
+        val top = activity.topScreen()
+        if (top is SearchScreen) {
+            top.focusDefault()
+            return
+        }
+        activity.popTo { it is HomeScreen }
+        activity.push(SearchScreen(activity, jellyfin))
+    }
 
     /** The server pushed [kinds] while this page is on top: refresh in place, without moving focus. */
     open fun onLive(kinds: Set<LiveKind>) {}

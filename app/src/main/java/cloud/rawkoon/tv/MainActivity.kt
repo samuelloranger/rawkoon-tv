@@ -24,10 +24,16 @@ import cloud.rawkoon.tv.live.LiveUpdates
 import cloud.rawkoon.tv.live.RawkoonLive
 import cloud.rawkoon.tv.live.RawkoonLiveSession
 import cloud.rawkoon.tv.live.RawkoonToast
+import cloud.rawkoon.tv.live.RemoteCommand
+import cloud.rawkoon.tv.live.RemotePlaySpec
+import cloud.rawkoon.tv.live.RemoteSessionKey
+import cloud.rawkoon.tv.live.remoteKey
+import cloud.rawkoon.tv.live.remotePlaySpec
 import cloud.rawkoon.tv.rawkoon.rawkoonDiscover
 import cloud.rawkoon.tv.rawkoon.rawkoonEndpoint
 import cloud.rawkoon.tv.screens.HomeScreen
 import cloud.rawkoon.tv.screens.PinScreen
+import cloud.rawkoon.tv.screens.PlayerScreen
 import cloud.rawkoon.tv.screens.ProfilesScreen
 import cloud.rawkoon.tv.screens.RailScreen
 import cloud.rawkoon.tv.screens.ShelfScreen
@@ -39,8 +45,10 @@ import cloud.rawkoon.tv.ui.dpf
 import cloud.rawkoon.tv.ui.fill
 import cloud.rawkoon.tv.update.Installer
 import cloud.rawkoon.tv.update.UpdateCheck
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
@@ -55,9 +63,12 @@ class MainActivity : Activity() {
     private val stack = ArrayList<Screen>()
     private val remoteKeys = RemoteKeyGuard()
     private val liveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val live = LiveUpdates(liveScope, ::deliverLive)
+    private val live = LiveUpdates(liveScope, ::deliverLive, ::deliverRemote)
     private val rawkoonLive = RawkoonLive(liveScope, ::deliverLive, ::toastLive)
     private var foreground = false
+
+    /** A "Play on" being resolved: cancelled by the next one, a page change or the app leaving. */
+    private var remotePlay: Job? = null
 
     /** When the app last left the screen, on the clock that keeps counting while the TV sleeps; 0 before the first time. */
     private var stoppedAt = 0L
@@ -193,15 +204,20 @@ class MainActivity : Activity() {
     }
 
     /**
-     * The live connections follow the page on top: Jellyfin's socket while that page reacts to its
-     * events, Rawkoon's two streams (when the profile has a Rawkoon sign-in) on every page of a
-     * profile, so a "ready" toast reaches any of them. All close on profiles, settings, the player and
-     * in the background, so a profile switch or a sign-out never leaves one behind.
+     * The live connections follow the page on top: Jellyfin's socket for every page showing a
+     * profile session (rail pages and the player, so another app can pause and seek), Rawkoon's two
+     * streams (when the profile has a Rawkoon sign-in) on every rail page, so a "ready" toast reaches
+     * any of them. All close on profiles, settings and in the background, so a profile switch or a
+     * sign-out never leaves one behind.
      */
     private fun syncLive() {
-        val page = (stack.lastOrNull() as? RailScreen)?.takeIf { foreground && it.livePage != LivePage.OTHER }
-        val jellyfin = page?.takeIf { it.livePage.followsJellyfin }?.session
+        // A page change ends a Play on still resolving: it was asked for the page being left
+        cancelRemotePlay()
+        val top = stack.lastOrNull()?.takeIf { foreground }
+        val jellyfin = top?.remoteSession
         if (jellyfin != null) live.connect(jellyfin) else live.disconnect()
+
+        val page = (top as? RailScreen)?.takeIf { it.livePage != LivePage.OTHER }
         val rawkoon = page?.takeIf { it.livePage.followsRawkoon }?.let { rawkoonSession(it.session.profile) }
         if (rawkoon != null) rawkoonLive.connect(rawkoon) else rawkoonLive.disconnect()
     }
@@ -239,6 +255,70 @@ class MainActivity : Activity() {
         if (LiveKind.LIBRARY in kinds) (application as App).tmdbIndex.invalidate()
         val top = stack.lastOrNull() ?: return
         if (foreground && top.livePage.reactsToAny(kinds)) top.onLive(kinds)
+    }
+
+    /**
+     * A remote command arrived for [key]. Only the page showing that session takes it: a command
+     * read just before a profile or page switch must not land on the next page. A command from
+     * another user is accepted on purpose, which is Jellyfin's admin "control another session"; the
+     * server already targeted this TV's controller before sending it.
+     */
+    private fun deliverRemote(key: RemoteSessionKey, command: RemoteCommand) {
+        if (!foreground) return
+        val top = stack.lastOrNull() ?: return
+        if (top.remoteSession?.remoteKey() != key) return
+        when (command) {
+            is RemoteCommand.Play -> command.request.remotePlaySpec()?.let(::playRemote)
+            else -> top.onRemoteCommand(command)
+        }
+    }
+
+    /**
+     * Jellyfin's "Play on": reads the one item asked for, then plays it in the player that is up or
+     * opens the player on it. A request that changed its page or profile while the item was read is
+     * dropped, and so is any request still waiting when the page changes.
+     */
+    private fun playRemote(spec: RemotePlaySpec) {
+        cancelRemotePlay()
+        val top = stack.lastOrNull() ?: return
+        val session = top.remoteSession ?: return
+        val key = session.remoteKey()
+        remotePlay = liveScope.launch {
+            val item = try {
+                session.item(spec.itemId)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, R.string.remote_play_failed, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (stack.lastOrNull() !== top || top.remoteSession?.remoteKey() != key) return@launch
+            // Cleared before the push, whose syncLive would otherwise cancel this job as a page change
+            remotePlay = null
+            if (top is PlayerScreen) {
+                top.playRemote(item, spec.startMs, spec.audioStreamIndex, spec.subtitleStreamIndex, spec.mediaSourceId)
+            } else {
+                push(PlayerScreen(this@MainActivity, session, item, spec.startMs, spec.audioStreamIndex, spec.subtitleStreamIndex, spec.mediaSourceId))
+            }
+        }
+    }
+
+    private fun cancelRemotePlay() {
+        remotePlay?.cancel()
+        remotePlay = null
+    }
+
+    /** The page on top, for a page handling a command that moves the stack (search, home). */
+    fun topScreen(): Screen? = stack.lastOrNull()
+
+    /**
+     * Sends [keyCode] as if the TV's remote had pressed it, through the same key guards and page
+     * handling: a remote Back closes a panel before it leaves the page, exactly as the TV's does.
+     */
+    fun pressKey(keyCode: Int) {
+        val now = SystemClock.uptimeMillis()
+        dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0))
+        dispatchKeyEvent(KeyEvent(now, now + 1, KeyEvent.ACTION_UP, keyCode, 0))
     }
 
     /** A keyboard opened on the screen being left would otherwise stay up over the next one. */
@@ -417,6 +497,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        cancelRemotePlay()
         live.disconnect()
         rawkoonLive.disconnect()
         liveScope.cancel()
