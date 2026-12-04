@@ -144,6 +144,8 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
         loadJob = scope.launch {
             val cached = withContext(Dispatchers.IO) { runCatching { HomeRow.listFromJson(cache.readText()) }.getOrNull() }
             if (cached != null && !hasRows()) showHome(refreshedDates(cached))
+            // A watchlist change that lands while this refresh runs isn't in the rows it returns
+            val watchlistEdits = RawkoonHome.watchlistEdits
             // Rawkoon is asked at the same time but never waited for: Jellyfin's rows show as soon as they arrive
             val rawkoon = if (!forceRawkoon && rawkoonIsFresh()) null else async { rawkoonOutcome() }
             try {
@@ -154,7 +156,7 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
                 val previous = rawkoonRowsOnScreen(cached)
                 showHome(RawkoonHome.merge(jellyfin, previous))
                 val outcome = rawkoon?.await()
-                if (outcome is RawkoonOutcome.Loaded) {
+                if (outcome is RawkoonOutcome.Loaded && RawkoonHome.watchlistEdits == watchlistEdits) {
                     rawkoonLoadedAt = SystemClock.elapsedRealtime()
                     RawkoonHome.watchlistChanged = false
                     rawkoonLoadedWith = profile().rawkoonToken
@@ -182,9 +184,15 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
     /** Written aside then swapped in, so the home rows setting never reads half a file. */
     private suspend fun saveCache(rows: List<HomeRow>) = withContext(Dispatchers.IO) {
         runCatching {
+            val text = HomeRow.listToJson(rows)
             val partial = File(cache.path + ".tmp")
-            partial.writeText(HomeRow.listToJson(rows))
-            partial.renameTo(cache)
+            partial.writeText(text)
+            // A rename that refuses (the cache dir replaced under us, a volume that lost it) falls
+            // back to writing in place: the rows are worth more than the swap
+            if (!partial.renameTo(cache)) {
+                cache.writeText(text)
+                partial.delete()
+            }
         }
     }
 
@@ -425,8 +433,9 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
     private fun refreshRawkoon() {
         rawkoonJob?.cancel()
         rawkoonJob = scope.launch {
+            val watchlistEdits = RawkoonHome.watchlistEdits
             val outcome = rawkoonOutcome()
-            if (outcome is RawkoonOutcome.Loaded) {
+            if (outcome is RawkoonOutcome.Loaded && RawkoonHome.watchlistEdits == watchlistEdits) {
                 rawkoonLoadedAt = SystemClock.elapsedRealtime()
                 RawkoonHome.watchlistChanged = false
                 rawkoonLoadedWith = profile().rawkoonToken
