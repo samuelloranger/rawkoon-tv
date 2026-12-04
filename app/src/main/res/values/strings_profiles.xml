@@ -24,4 +24,8 @@
     <string name="prof_update_channel">Update channel</string>
     <string name="prof_channel_stable">Stable</string>
     <string name="prof_channel_beta">Beta</string>
+
+    <!-- A profile whose saved sign-in can't be used -->
+    <string name="prof_damaged">This profile\'s saved sign-in is damaged. Sign in again to use it.</string>
+    <string name="prof_sign_in_again">Sign in again</string>
 </resources>

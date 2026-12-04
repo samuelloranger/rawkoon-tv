@@ -15,6 +15,7 @@ import android.widget.Toast
 import cloud.rawkoon.tv.data.Fetcher
 import cloud.rawkoon.tv.data.Prefs
 import cloud.rawkoon.tv.data.Profile
+import cloud.rawkoon.tv.jellyfin.InvalidJellyfinIdException
 import cloud.rawkoon.tv.jellyfin.MediaWords
 import cloud.rawkoon.tv.launcher.DeepLink
 import cloud.rawkoon.tv.live.LiveKind
@@ -110,7 +111,14 @@ class MainActivity : Activity() {
 
     private fun enter(profile: Profile, link: DeepLink) {
         app.profiles.markUsed(profile.id)
-        val home = HomeScreen(this, app.profiles.get(profile.id) ?: profile)
+        // A damaged stored sign-in must not take the launch down; the picker offers "Sign in again"
+        val home = try {
+            HomeScreen(this, app.profiles.get(profile.id) ?: profile)
+        } catch (e: InvalidJellyfinIdException) {
+            Toast.makeText(this, R.string.prof_damaged, Toast.LENGTH_LONG).show()
+            resetTo(ProfilesScreen(this))
+            return
+        }
         resetTo(ProfilesScreen(this), home)
         when (link) {
             is DeepLink.Title -> push(linkPage(this, home.session, link.card.trusted(profile)))

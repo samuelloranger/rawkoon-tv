@@ -24,4 +24,8 @@
     <string name="prof_update_channel">Canal de mise à jour</string>
     <string name="prof_channel_stable">Stable</string>
     <string name="prof_channel_beta">Bêta</string>
+
+    <!-- Un profil dont la connexion enregistrée est inutilisable -->
+    <string name="prof_damaged">La connexion enregistrée de ce profil est endommagée. Reconnectez-vous pour l\'utiliser.</string>
+    <string name="prof_sign_in_again">Se reconnecter</string>
 </resources>

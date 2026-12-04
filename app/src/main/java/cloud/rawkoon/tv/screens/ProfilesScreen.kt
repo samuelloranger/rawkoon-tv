@@ -13,6 +13,8 @@ import cloud.rawkoon.tv.data.Prefs
 import cloud.rawkoon.tv.data.PinThrottle
 import cloud.rawkoon.tv.data.Profile
 import cloud.rawkoon.tv.data.profileToAutoOpen
+import cloud.rawkoon.tv.jellyfin.InvalidJellyfinIdException
+import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.JellyfinSdk
 import cloud.rawkoon.tv.ui.ChoiceDialog
 import cloud.rawkoon.tv.ui.Fonts
@@ -196,8 +198,28 @@ class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = fal
     }
 
     private fun open(profile: Profile) {
+        // A profile whose saved Jellyfin id is damaged (an old import, a hand-edited file) must
+        // offer to sign in again instead of taking the launch down with it
+        try {
+            JellyfinSession(context, profile)
+        } catch (e: InvalidJellyfinIdException) {
+            damagedSignIn(profile)
+            return
+        }
         app.profiles.markUsed(profile.id)
         activity.resetTo(ProfilesScreen(activity), HomeScreen(activity, app.profiles.get(profile.id) ?: profile))
+    }
+
+    /** The profile's stored account can't be used: the only fix is signing in again. */
+    private fun damagedSignIn(profile: Profile) {
+        dialog = ChoiceDialog(
+            context,
+            string(R.string.prof_damaged),
+            listOf(
+                string(R.string.prof_sign_in_again) to { changeServer(profile) },
+                string(R.string.cancel) to {},
+            ),
+        ).also { it.open(view) }
     }
 
     private fun addProfile() {
