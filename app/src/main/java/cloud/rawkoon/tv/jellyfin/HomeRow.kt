@@ -8,9 +8,16 @@ import org.json.JSONObject
  * what a row of something other than titles needs to draw its cards (the shelves row's shelves).
  */
 data class HomeRow(val id: String, val title: String, val items: List<MediaItem>, val landscape: Boolean, val extra: String = "") {
-    /** Changes whenever anything a card shows changes. */
+    /**
+     * Changes whenever anything the row draws changes: its heading, its cards' shape, and each card's
+     * art, caption and marks. RowsPage keeps a row whose signature matched, so everything it draws is
+     * in here.
+     */
     val signature: String
-        get() = items.joinToString("|") { "${it.id}:${it.progress}:${it.played}:${it.thumbUrl}:${it.posterUrl}:${it.tmdb}" } + extra
+        get() = "$id:$title:$landscape:" + items.joinToString("|") {
+            "${it.id}:${it.title}:${it.seriesName}:${it.episodeLabel}:${it.year}:${it.progress}:${it.played}:" +
+                "${it.thumbUrl}:${it.posterUrl}:${it.logoUrl}:${it.tmdb}"
+        } + extra
 
     fun toJson(): JSONObject = JSONObject().put("id", id).put("title", title).put("landscape", landscape)
         .put("items", JSONArray().apply { items.forEach { put(it.toJson()) } }).put("extra", extra)
