@@ -33,8 +33,7 @@ class ChapterPanel(
         }
         val choices = chapters.mapIndexed { index, chapter ->
             chapterLabel(index, chapters) to {
-                // The panel has closed itself; this restores the controls and seeks in one step
-                close()
+                // The panel has closed itself; the seek runs once the controls are back
                 seek(chapter.startMs)
             }
         }
@@ -42,15 +41,23 @@ class ChapterPanel(
             context,
             title,
             choices,
-            selected = current.coerceAtLeast(0),
+            // The raw index: below the first chapter means no row is the current one
+            selected = current,
             subtitle = subtitle,
-        ).also { it.open(root) }
+        ).also {
+            // The panel also closes on the Menu key, from inside: this is the only hook that fires
+            it.onClosed = ::closed
+            it.open(root)
+        }
         return true
     }
 
     fun close() {
-        if (dialog == null) return
-        dialog?.close()
+        dialog?.close() ?: return
+    }
+
+    /** Once, however the panel closed: forget it and give the player its controls back. */
+    private fun closed() {
         dialog = null
         onClosed()
     }

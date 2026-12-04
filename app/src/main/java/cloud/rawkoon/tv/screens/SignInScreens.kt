@@ -80,9 +80,10 @@ abstract class FormScreen(
     /** After a sign-in: save the profile and open its home, with "Who's watching?" below it. */
     protected fun finish(profile: Profile) {
         // Changing a profile's server re-signs in: the old row is replaced once this worked, under
-        // the same local id, so its PIN, place and avatar stay. Only then does the old account's
-        // launcher rows go.
-        val previous = replaces
+        // the same local id, so its PIN, place and avatar stay. Adding an account a profile already
+        // exists for lands on the same row, so it keeps them too: the sign-in builds a fresh
+        // Profile, which carries no local avatar choice.
+        val previous = replaces ?: app.profiles.all().firstOrNull { it.sameAccount(profile) }
         val incoming = if (previous == null) profile else profile.copy(
             id = previous.id,
             pinHash = previous.pinHash,

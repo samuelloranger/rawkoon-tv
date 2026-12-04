@@ -24,7 +24,7 @@ fun filterLabel(filter: LibraryFilter) = when (filter) {
 /** The sort choices: each order, and reversing it. [apply] takes the query a choice leads to. */
 fun sortDialog(context: Context, query: LibraryQuery, apply: (LibraryQuery) -> Unit): ChoiceDialog {
     val sorts = LibrarySort.entries
-    val current = sorts.indexOf(query.sort).coerceAtLeast(0)
+    val current = sorts.indexOf(query.sort)
     val choices = sorts.map { sort -> context.getString(sortLabel(sort)) to { apply(query.withSort(sort)) } } +
         (context.getString(if (query.reverse) R.string.library_reverse_on else R.string.library_reverse_off) to { apply(query.copy(reverse = !query.reverse)) })
     return ChoiceDialog(context, context.getString(R.string.library_sort_dialog), choices, selected = if (query.reverse) sorts.size else current)
@@ -34,5 +34,5 @@ fun sortDialog(context: Context, query: LibraryQuery, apply: (LibraryQuery) -> U
 fun filterDialog(context: Context, query: LibraryQuery, apply: (LibraryQuery) -> Unit): ChoiceDialog {
     val filters = LibraryFilter.entries
     val choices = filters.map { filter -> context.getString(filterLabel(filter)) to { apply(query.copy(filter = filter)) } }
-    return ChoiceDialog(context, context.getString(R.string.library_filter_dialog), choices, selected = filters.indexOf(query.filter).coerceAtLeast(0))
+    return ChoiceDialog(context, context.getString(R.string.library_filter_dialog), choices, selected = filters.indexOf(query.filter))
 }

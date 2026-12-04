@@ -89,7 +89,8 @@ class TrackMenus(
             context,
             heading,
             options.map { (index, label) -> label to { pick(index); chrome.scheduleHide() } },
-            selected = options.indexOfFirst { it.first == current }.coerceAtLeast(0),
+            // The raw index: -1 checks nothing rather than claiming the first track is the one playing
+            selected = options.indexOfFirst { it.first == current },
         ).also { it.open(root) }
     }
 

@@ -56,6 +56,13 @@ abstract class PanelDialog(
     private var closing = false
     private var initialFocus = 0
 
+    /**
+     * Runs once, when the panel starts closing, whatever closed it: a choice, Back, or the Menu
+     * key, which the panel handles itself. That last path is why the owner cannot rely on its own
+     * close() being the only one.
+     */
+    var onClosed: () -> Unit = {}
+
     init {
         isClickable = true
         setBackgroundColor(SCRIM)
@@ -81,11 +88,11 @@ abstract class PanelDialog(
         val host: View = if (maxHeight == null) {
             column
         } else {
+            // The scroll view clips its own children, so a row below the cap never paints over
+            // the panel's padding or a scrolled-away row over the title
             CappedScrollView(context, context.dp(maxHeight)).apply {
                 isFocusable = false
                 isVerticalScrollBarEnabled = false
-                clipChildren = false
-                clipToPadding = false
                 addView(column, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             }
         }
@@ -146,12 +153,18 @@ abstract class PanelDialog(
         animate().alpha(1f).setDuration(Tokens.SCREEN_FADE_MS).setInterpolator(Tokens.settle).start()
         panel.animate().scaleX(1f).scaleY(1f).setDuration(OPEN_MS).setInterpolator(Tokens.ease).start()
         // The panel is measured by then, and focus inside it never reaches the page below
-        post { items.getOrNull(initialFocus.coerceAtMost(items.size - 1))?.requestFocus() ?: items.firstOrNull()?.requestFocus() }
+        post {
+            val first = items.getOrNull(initialFocus.coerceAtMost(items.size - 1)) ?: items.firstOrNull() ?: footer
+            first?.requestFocus()
+        }
     }
 
     fun close() {
         if (closing) return
         closing = true
+        // Before the view leaves, so the screen owning it forgets it now: a Menu key closes the
+        // panel from inside, and the screen's own close() never runs on that path
+        onClosed()
         // Focus goes back before the panel leaves, so Android doesn't hand it to the page's first row meanwhile
         returnFocus?.takeIf { it.isAttachedToWindow }?.requestFocus()
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS

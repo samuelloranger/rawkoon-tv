@@ -431,7 +431,7 @@ class SettingsScreen(activity: MainActivity, private val profileId: String? = nu
                     show()
                 }
             }
-            dialog = ChoiceDialog(context, string(title), choices, selected = current.coerceAtLeast(0)).also { it.open(view) }
+            dialog = ChoiceDialog(context, string(title), choices, selected = current).also { it.open(view) }
         }
         parent.addView(row, LinearLayout.LayoutParams(context.dp(PANE_ROW_WIDTH), ViewGroup.LayoutParams.WRAP_CONTENT))
     }
