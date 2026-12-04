@@ -133,7 +133,7 @@ class VideoPlayer(context: Context, authorization: String, serverUrl: String?, s
         }
         // Released only now that the player has moved on to another source
         previous?.let(preloads::remove)
-        pending = stream.audioIndex to stream.subtitleIndex
+        pending = localAudioIndex(stream) to stream.subtitleIndex
         exo.prepare()
         exo.playWhenReady = true
     }
@@ -187,17 +187,20 @@ class VideoPlayer(context: Context, authorization: String, serverUrl: String?, s
 
     /**
      * Selects tracks by Jellyfin index. Embedded tracks keep the file's order, so the n-th
-     * embedded audio (or subtitle) stream is ExoPlayer's n-th group of that type.
+     * embedded audio (or subtitle) stream is ExoPlayer's n-th group of that type. False when a
+     * requested track is not one the player has: an external audio track is a separate file the
+     * direct play never opened, so only a new stream from the server can bring it in.
      */
     private fun applyTracks(audio: Int?, subtitle: Int): Boolean {
         val s = stream ?: return false
         val groups = exo.currentTracks.groups
         if (groups.isEmpty()) return false
         val builder = trackSelector.buildUponParameters()
-        if (s.method == PlayMethod.DIRECT_PLAY) {
-            val embeddedAudio = s.audio.filter { !it.external }.indexOfFirst { it.index == audio }
-            val audioGroups = groups.filter { it.type == C.TRACK_TYPE_AUDIO }
-            audioGroups.getOrNull(embeddedAudio)?.let { builder.setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, 0)) }
+        var applied = true
+        if (s.method == PlayMethod.DIRECT_PLAY && audio != null) {
+            val embedded = s.audio.filter { !it.external }
+            val group = groups.filter { it.type == C.TRACK_TYPE_AUDIO }.getOrNull(embedded.indexOfFirst { it.index == audio })
+            if (group == null) applied = false else builder.setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
         }
         val track = s.subtitles.firstOrNull { it.index == subtitle }
         val textGroups = groups.filter { it.type == C.TRACK_TYPE_TEXT }
@@ -215,7 +218,7 @@ class VideoPlayer(context: Context, authorization: String, serverUrl: String?, s
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0))
         }
         trackSelector.parameters = builder.build()
-        return true
+        return applied
     }
 
     fun release() {
@@ -294,6 +297,12 @@ internal fun canSwitchTracks(stream: Stream, audio: Int?, subtitle: Int): Boolea
         val target = stream.subtitles.firstOrNull { it.index == subtitle }
         return audio == stream.audioIndex && (subtitle == stream.subtitleIndex || (!burnedIn && (subtitle == -1 || (target != null && sideLoads(target)))))
     }
+    // An external audio track is a separate file the direct play never opened: only the server can mux it in
+    if (audio != null && stream.audio.any { it.index == audio && it.external }) return false
     val sub = stream.subtitles.firstOrNull { it.index == subtitle }
     return sub == null || sub.delivery == SubtitleDeliveryMethod.EMBED || sideLoads(sub)
 }
+
+/** The audio index [VideoPlayer] can select by itself: a direct play only carries the file's embedded tracks. */
+internal fun localAudioIndex(stream: Stream): Int? =
+    stream.audioIndex?.takeIf { index -> stream.method != PlayMethod.DIRECT_PLAY || stream.audio.any { it.index == index && !it.external } }

@@ -4,6 +4,7 @@ import org.jellyfin.sdk.model.api.PlayMethod
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -81,5 +82,25 @@ class TrackSwitchTest {
         val file = listOf(sub(2, SubtitleDeliveryMethod.ENCODE, codec = "ass"), sub(3, SubtitleDeliveryMethod.EMBED), sub(4, SubtitleDeliveryMethod.EXTERNAL, "http://x/4.srt"))
         assertEquals(1, embeddedPosition(file, file[1]))
         assertEquals(0, embeddedPosition(file, file[0]))
+    }
+
+    private fun audio(index: Int, external: Boolean) = Track(index, "audio $index", "eng", "aac", external, null, null)
+
+    private val audioTracks = listOf(audio(1, external = false), audio(2, external = true))
+
+    @Test
+    fun `direct play cannot switch to an external audio track by itself`() {
+        // The file only holds the embedded one: the server has to build a stream carrying the other
+        val direct = directPlay(-1).copy(audio = audioTracks, audioIndex = 1)
+        assertTrue(canSwitchTracks(direct, 1, -1))
+        assertFalse(canSwitchTracks(direct, 2, -1))
+    }
+
+    @Test
+    fun `a direct play selects the embedded audio it was asked for, and no external one`() {
+        assertEquals(1, localAudioIndex(directPlay(-1).copy(audio = audioTracks, audioIndex = 1)))
+        assertNull(localAudioIndex(directPlay(-1).copy(audio = audioTracks, audioIndex = 2)))
+        // A stream the server built carries the audio in its URL, whatever track it came from
+        assertEquals(2, localAudioIndex(transcode(-1).copy(audio = audioTracks, audioIndex = 2)))
     }
 }
