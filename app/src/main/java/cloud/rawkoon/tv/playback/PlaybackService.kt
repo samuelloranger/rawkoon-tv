@@ -305,17 +305,17 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
     /**
      * The episode before [episode] in its show, for a remote PREVIOUS_TRACK: the one before it in
      * its season, or the last of the season before when it opens one. The player keeps no queue or
-     * history, so this is what "previous" can honestly mean here.
+     * history, so this is what "previous" can honestly mean here. Episode numbers decide the order,
+     * so a server that lists a season by name still steps correctly.
      */
     suspend fun previousEpisode(episode: MediaItem): MediaItem? {
         val series = episode.seriesId ?: return null
         return attempt("previous episode") {
             val season = episode.seasonId
             val inSeason = seasonEpisodes(series, season)
-            val at = inSeason.indexOfFirst { it.id == episode.id }
+            previousEpisodeIn(inSeason, episode)?.let { return@attempt it }
             // Not in the list the server returned: nothing safe to go back to
-            if (at < 0) return@attempt null
-            if (at > 0) return@attempt inSeason[at - 1]
+            if (inSeason.none { it.id == episode.id }) return@attempt null
             // First of its season: the last episode of the season before, when there is one
             val seasons = api.showApi.getSeasons(
                 GetSeasonsRequest(
@@ -327,7 +327,7 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
             ).content.items
             val seasonAt = seasons.indexOfFirst { it.id.toString() == season }
             if (seasonAt <= 0) return@attempt null
-            seasonEpisodes(series, seasons[seasonAt - 1].id.toString()).lastOrNull()
+            lastEpisodeIn(seasonEpisodes(series, seasons[seasonAt - 1].id.toString()))
         }
     }
 
