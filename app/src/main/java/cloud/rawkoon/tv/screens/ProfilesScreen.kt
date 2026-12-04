@@ -10,6 +10,7 @@ import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.Screen
 import cloud.rawkoon.tv.data.Prefs
+import cloud.rawkoon.tv.data.PinThrottle
 import cloud.rawkoon.tv.data.Profile
 import cloud.rawkoon.tv.data.profileToAutoOpen
 import cloud.rawkoon.tv.jellyfin.JellyfinSdk
@@ -24,13 +25,16 @@ import cloud.rawkoon.tv.ui.clock
 import cloud.rawkoon.tv.ui.dp
 import cloud.rawkoon.tv.ui.label
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jellyfin.sdk.api.client.extensions.userApi
 
 /**
- * "Who's watching?", the first screen on every launch. One tile per saved profile, the one used
- * last already focused, then "Add". In manage mode, picking a profile offers to remove it or to
- * set or clear its PIN. [autoOpen] is for an app launch: with "Skip Who's watching?" on, the only
+ * "Who's watching?", the first screen on every launch. One tile per saved profile, in the order
+ * they were placed, the one used last already focused, then "Add". In manage mode, picking a
+ * profile offers to rename it, change its avatar, move it, set or clear its PIN, change its server
+ * or sign it out. [autoOpen] is for an app launch: with "Skip Who's watching?" on, the only
  * profile opens straight away.
  */
 class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = false) : Screen(activity) {
@@ -202,31 +206,68 @@ class ProfilesScreen(activity: MainActivity, private val autoOpen: Boolean = fal
     }
 
     private fun options(profile: Profile) {
-        val pin = if (profile.hasPin) {
-            string(R.string.remove_pin) to { app.profiles.save(profile.withPin(null)); rebuild() }
+        val all = app.profiles.all()
+        val index = all.indexOfFirst { it.id == profile.id }
+        val choices = mutableListOf<Pair<String, () -> Unit>>()
+        choices += string(R.string.prof_rename) to { activity.push(RenameProfileScreen(activity, profile)) }
+        choices += string(R.string.prof_avatar) to { activity.push(AvatarProfileScreen(activity, profile)) }
+        if (index > 0) choices += string(R.string.prof_move_left) to { move(profile, -1) }
+        if (index in 0 until all.lastIndex) choices += string(R.string.prof_move_right) to { move(profile, 1) }
+        choices += if (profile.hasPin) {
+            string(R.string.remove_pin) to {
+                // keepPin false: the stored PIN would otherwise come back on this save
+                app.profiles.save(profile.withPin(null), keepPin = false)
+                clearPinThrottle(profile.id)
+                refresh()
+            }
         } else {
             string(R.string.set_pin) to {
                 activity.push(PinScreen(activity, PinScreen.Mode.Create(profile)) { pin ->
-                    // The screen pops before this runs, so it has already rebuilt with the old tile
-                    app.profiles.save(profile.withPin(pin))
-                    refresh()
+                    // PBKDF2 blocking the main thread would freeze the tiles for a moment on a TV
+                    scope.launch {
+                        // The screen pops before this runs, so it has already rebuilt with the old tile
+                        app.profiles.save(withContext(Dispatchers.Default) { profile.withPin(pin) })
+                        clearPinThrottle(profile.id)
+                        refresh()
+                    }
                 })
             }
         }
-        dialog = ChoiceDialog(
-            context,
-            profile.name,
-            listOf(
-                pin,
-                string(R.string.remove_profile) to {
-                    app.profiles.remove(profile.id)
-                    app.launcher.forget(profile.id)
-                    rebuild()
-                    focusDefault()
-                },
-                string(R.string.cancel) to {},
-            ),
-        ).also { it.open(view) }
+        choices += string(R.string.change_server) to { changeServer(profile) }
+        choices += string(R.string.prof_sign_out) to { signOut(profile) }
+        choices += string(R.string.cancel) to {}
+        dialog = ChoiceDialog(context, profile.name, choices).also { it.open(view) }
+    }
+
+    /** Moves the tile one place and keeps the focus on it. */
+    private fun move(profile: Profile, delta: Int) {
+        if (app.profiles.move(profile.id, delta)) refresh()
+    }
+
+    /**
+     * Runs the sign-in again for a profile. Only a successful one replaces it (see
+     * [FormScreen.finish]): backing out leaves the profile exactly as it was.
+     */
+    private fun changeServer(profile: Profile) {
+        val url = profile.rawkoonUrl ?: Prefs.rawkoonUrl(context)
+        activity.push(if (url == null) ServerScreen(activity, profile) else SignInScreen(activity, url, profile))
+    }
+
+    /** Forgets the profile here and on the launcher; the last one goes back to the onboarding. */
+    private fun signOut(profile: Profile) {
+        app.profiles.remove(profile.id)
+        app.launcher.forget(profile.id)
+        clearPinThrottle(profile.id)
+        rebuild()
+        if (app.profiles.all().isEmpty()) addProfile() else focusDefault()
+    }
+
+    /** A new or removed PIN starts clean: the wait left by the old one must not follow it. */
+    private fun clearPinThrottle(profileId: String) {
+        Prefs.of(context).edit()
+            .remove(PinThrottle.failuresKey(profileId))
+            .remove(PinThrottle.blockedKey(profileId))
+            .apply()
     }
 
     override fun onBack(): Boolean {

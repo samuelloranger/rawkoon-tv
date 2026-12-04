@@ -4,7 +4,6 @@
     <string name="add_profile">Ajouter</string>
     <string name="manage_profiles">Gérer les profils</string>
     <string name="done">Terminé</string>
-    <string name="remove_profile">Retirer ce profil</string>
     <string name="set_pin">Définir un NIP</string>
     <string name="remove_pin">Retirer le NIP</string>
     <string name="cancel">Annuler</string>
@@ -96,10 +95,12 @@
     <string name="kind_episode">Épisode</string>
     <plurals name="seasons_count">
         <item quantity="one">%d saison</item>
+        <item quantity="many">%d saisons</item>
         <item quantity="other">%d saisons</item>
     </plurals>
     <plurals name="episodes_count">
         <item quantity="one">%d épisode</item>
+        <item quantity="many">%d épisodes</item>
         <item quantity="other">%d épisodes</item>
     </plurals>
     <string name="row_seasons">Saisons (%1$d)</string>

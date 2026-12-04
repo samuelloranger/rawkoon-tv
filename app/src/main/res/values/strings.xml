@@ -8,7 +8,6 @@
     <string name="add_profile">Add</string>
     <string name="manage_profiles">Manage profiles</string>
     <string name="done">Done</string>
-    <string name="remove_profile">Remove this profile</string>
     <string name="set_pin">Set a PIN</string>
     <string name="remove_pin">Remove the PIN</string>
     <string name="cancel">Cancel</string>

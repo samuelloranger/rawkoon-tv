@@ -31,7 +31,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** A centered column: a Bricolage Grotesque title and a line under it, then whatever the screen adds. */
-abstract class FormScreen(activity: MainActivity, title: String, hint: String) : Screen(activity) {
+abstract class FormScreen(
+    activity: MainActivity,
+    title: String,
+    hint: String,
+    /** The profile a successful sign-in replaces, when this flow was started from "Change server". */
+    protected val replaces: Profile? = null,
+) : Screen(activity) {
     override val view = FrameLayout(context)
     protected val column = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
@@ -73,7 +79,18 @@ abstract class FormScreen(activity: MainActivity, title: String, hint: String) :
 
     /** After a sign-in: save the profile and open its home, with "Who's watching?" below it. */
     protected fun finish(profile: Profile) {
-        val saved = app.profiles.save(profile)
+        // Changing a profile's server re-signs in: the old row is replaced once this worked, under
+        // the same local id, so its PIN, place and avatar stay. Only then does the old account's
+        // launcher rows go.
+        val previous = replaces
+        val incoming = if (previous == null) profile else profile.copy(
+            id = previous.id,
+            pinHash = previous.pinHash,
+            order = previous.order,
+            avatarPreset = previous.avatarPreset,
+        )
+        val saved = app.profiles.save(incoming)
+        if (previous != null && !profile.sameAccount(previous)) app.launcher.forget(previous.id)
         app.profiles.markUsed(saved.id)
         activity.resetTo(ProfilesScreen(activity), HomeScreen(activity, app.profiles.get(saved.id) ?: saved))
     }
@@ -87,7 +104,7 @@ abstract class FormScreen(activity: MainActivity, title: String, hint: String) :
 }
 
 /** The Rawkoon server's address, asked for once, before the first profile. */
-class ServerScreen(activity: MainActivity) : FormScreen(activity, activity.getString(R.string.server_title), activity.getString(R.string.server_hint)) {
+class ServerScreen(activity: MainActivity, replaces: Profile? = null) : FormScreen(activity, activity.getString(R.string.server_title), activity.getString(R.string.server_hint), replaces) {
     private val input = field("https://", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
     private val next = PillButton(context, string(R.string.continue_), primary = true)
 
@@ -116,7 +133,7 @@ class ServerScreen(activity: MainActivity) : FormScreen(activity, activity.getSt
             return
         }
         Prefs.setRawkoonUrl(context, url)
-        activity.replace(SignInScreen(activity, url))
+        activity.replace(SignInScreen(activity, url, replaces))
     }
 }
 
@@ -124,8 +141,8 @@ class ServerScreen(activity: MainActivity) : FormScreen(activity, activity.getSt
  * "Add a profile": the device code to approve on a phone, as text and as a QR code. Polls at the
  * server's pace, asks for a new code when one expires, then runs the Jellyfin side on its own.
  */
-class SignInScreen(activity: MainActivity, private val rawkoonUrl: String) :
-    DeviceCodeScreen(activity, activity.getString(R.string.add_profile_title), activity.getString(R.string.sign_in_hint)) {
+class SignInScreen(activity: MainActivity, private val rawkoonUrl: String, replaces: Profile? = null) :
+    DeviceCodeScreen(activity, activity.getString(R.string.add_profile_title), activity.getString(R.string.sign_in_hint), replaces) {
     private val client = RawkoonClient(rawkoonUrl)
 
     init {
@@ -138,9 +155,9 @@ class SignInScreen(activity: MainActivity, private val rawkoonUrl: String) :
         retry.setOnClickListener { start() }
 
         val email = PillButton(context, string(R.string.email_sign_in), Icon.KEY)
-        email.setOnClickListener { activity.push(EmailScreen(activity, rawkoonUrl)) }
+        email.setOnClickListener { activity.push(EmailScreen(activity, rawkoonUrl, replaces)) }
         val server = PillButton(context, string(R.string.change_server))
-        server.setOnClickListener { activity.replace(ServerScreen(activity)) }
+        server.setOnClickListener { activity.replace(ServerScreen(activity, replaces)) }
         val back = PillButton(context, string(R.string.back_to_profiles), Icon.BACK)
         back.setOnClickListener { activity.pop() }
         listOf(email, server, back).forEach { footer.addView(it, wrap().apply { marginStart = context.dp(6); marginEnd = context.dp(6) }) }
@@ -155,8 +172,8 @@ class SignInScreen(activity: MainActivity, private val rawkoonUrl: String) :
 }
 
 /** The fallback sign-in: the Rawkoon account's email and password. */
-class EmailScreen(activity: MainActivity, private val rawkoonUrl: String) :
-    FormScreen(activity, activity.getString(R.string.email_sign_in), activity.getString(R.string.email_hint)) {
+class EmailScreen(activity: MainActivity, private val rawkoonUrl: String, replaces: Profile? = null) :
+    FormScreen(activity, activity.getString(R.string.email_sign_in), activity.getString(R.string.email_hint), replaces) {
     private val email = field(string(R.string.email_label), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS)
     private val password = field(string(R.string.password_label), InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
     private val submit = PillButton(context, string(R.string.sign_in), primary = true)

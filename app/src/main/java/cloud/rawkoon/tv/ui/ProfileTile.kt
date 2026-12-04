@@ -35,17 +35,22 @@ class ProfileTile(context: Context, val profile: Profile?, images: Images, manag
         val gap = context.dp(6)
         avatar.clipChildren = false
         if (profile != null) {
-            val image = ImageView(context).apply { background = oval(Tokens.surfaceHigh) }
+            // The name's initial, on the profile's chosen colour or the plain surface when it
+            // shows the server's picture
+            val preset = profile.avatarPreset
             avatar.addView(label(context, 40f, Tokens.textSoft, Fonts.title(context)).apply {
                 text = profile.name.take(1).uppercase()
                 gravity = Gravity.CENTER
-                background = oval(Tokens.surfaceHigh)
+                background = oval(preset?.let(AvatarPresets::color) ?: Tokens.surfaceHigh)
             }, fill())
-            avatar.addView(image, fill())
-            profile.avatarTag?.let { tag ->
-                val url = ImageUrls(profile.jellyfinUrl).user(profile.jellyfinUserId, tag)
-                images.load(url, size, size, size / 2f, isCurrent = { alive }) { image.setImageBitmap(it) }
-            } ?: run { image.visibility = View.GONE }
+            if (preset == null) {
+                val image = ImageView(context).apply { background = oval(Tokens.surfaceHigh) }
+                avatar.addView(image, fill())
+                profile.avatarTag?.let { tag ->
+                    val url = ImageUrls(profile.jellyfinUrl).user(profile.jellyfinUserId, tag)
+                    images.load(url, size, size, size / 2f, isCurrent = { alive }) { image.setImageBitmap(it) }
+                } ?: run { image.visibility = View.GONE }
+            }
             val badge = when {
                 managing -> Icon.PEN
                 profile.hasPin -> Icon.LOCK
@@ -108,4 +113,24 @@ class ProfileTile(context: Context, val profile: Profile?, images: Images, manag
         const val SIZE = 110
         const val W = 130
     }
+}
+
+/**
+ * The local avatars a profile can wear instead of its Jellyfin picture: a coloured disc behind the
+ * name's initial. Indices live in [Profile.avatarPreset]; the server picture is the null preset.
+ */
+object AvatarPresets {
+    private val COLORS = intArrayOf(
+        0xFF8C5A63.toInt(), // rosewood
+        0xFF4F6E6A.toInt(), // pine
+        0xFF7A6337.toInt(), // ochre
+        0xFF525F7F.toInt(), // slate
+        0xFF73556B.toInt(), // plum
+        0xFF5E6B3F.toInt(), // olive
+    )
+
+    val count: Int get() = COLORS.size
+
+    /** Wraps, so a hand-edited index still draws a disc. */
+    fun color(index: Int): Int = COLORS[index.mod(COLORS.size)]
 }

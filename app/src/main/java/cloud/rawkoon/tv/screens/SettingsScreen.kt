@@ -22,6 +22,7 @@ import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.Screen
 import cloud.rawkoon.tv.data.ContinueOpen
 import cloud.rawkoon.tv.data.Fetcher
+import cloud.rawkoon.tv.data.FeaturePrefs
 import cloud.rawkoon.tv.data.HdrOverride
 import cloud.rawkoon.tv.data.MatchDisplay
 import cloud.rawkoon.tv.data.Prefs
@@ -248,6 +249,13 @@ class SettingsScreen(activity: MainActivity, private val profileId: String? = nu
             { Prefs.maxBitrateMbps(context) }) { put(Prefs.MAX_BITRATE_MBPS, it) }
         choice(column, R.string.setting_max_resolution, RESOLUTIONS.map { it to if (it == 0) string(R.string.setting_auto) else resolutionName(it) },
             { Prefs.maxResolution(context) }) { put(Prefs.MAX_RESOLUTION, it) }
+        // Per profile: the player picks the audio track this asks for when a file carries several
+        profileId?.let { id ->
+            val languages = listOf(FeaturePrefs.AUDIO_AUTO to string(R.string.setting_auto)) +
+                FeaturePrefs.AUDIO_LANGUAGES.map { code -> code to FeaturePrefs.displayLanguage(code).ifEmpty { code } }
+            choice(column, R.string.prof_preferred_audio, languages,
+                { FeaturePrefs.audioLanguage(context, id) }) { FeaturePrefs.setAudioLanguage(context, id, it) }
+        }
     }
 
     private fun addSkippingSection(column: LinearLayout) {
@@ -355,6 +363,11 @@ class SettingsScreen(activity: MainActivity, private val profileId: String? = nu
         if (updateCheck.enabled) {
             choice(column, R.string.setting_auto_update, listOf(true to string(R.string.setting_on), false to string(R.string.setting_off)),
                 { Prefs.autoUpdateCheck(context) }) { put(Prefs.AUTO_UPDATE_CHECK, it) }
+            // Stored here; the updater reads the channel when it next looks for a release
+            choice(column, R.string.prof_update_channel, listOf(
+                FeaturePrefs.Channel.STABLE to string(R.string.prof_channel_stable),
+                FeaturePrefs.Channel.BETA to string(R.string.prof_channel_beta),
+            ), { FeaturePrefs.releaseChannel(context) }) { FeaturePrefs.setReleaseChannel(context, it) }
         }
         column.addView(updateStatus, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = context.dp(6); bottomMargin = context.dp(4) })
         if (updateCheck.enabled) {

@@ -10,6 +10,9 @@ import android.widget.TextView
 import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.Screen
+import cloud.rawkoon.tv.data.PinHash
+import cloud.rawkoon.tv.data.PinThrottle
+import cloud.rawkoon.tv.data.Prefs
 import cloud.rawkoon.tv.data.Profile
 import cloud.rawkoon.tv.ui.Fonts
 import cloud.rawkoon.tv.ui.Icon
@@ -18,6 +21,9 @@ import cloud.rawkoon.tv.ui.Tokens
 import cloud.rawkoon.tv.ui.dp
 import cloud.rawkoon.tv.ui.label
 import cloud.rawkoon.tv.ui.noClip
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * A profile's PIN: checking it before the profile opens, or choosing a new one (entered twice).
@@ -43,6 +49,10 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
     private val keypad = GridLayout(context).apply { columnCount = 3 }.noClip()
     private var entered = ""
     private var first: String? = null
+
+    private val profileId get() = mode.profile.id
+    private val failuresKey get() = PinThrottle.failuresKey(profileId)
+    private val blockedKey get() = PinThrottle.blockedKey(profileId)
 
     init {
         val column = LinearLayout(context).apply {
@@ -84,12 +94,17 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
     }
 
     private fun type(digit: String) {
+        // A wrong PIN is refused on the remote's number keys too, or the wait counts for nothing
+        if (mode is Mode.Verify && blockedSeconds() > 0) {
+            showWait()
+            return
+        }
         if (entered.length >= MAX) return
         entered += digit
         message.text = ""
         render()
         // A right PIN opens at once; a wrong one waits for the check key
-        if (mode is Mode.Verify && entered.length >= MIN && mode.profile.checkPin(entered)) finish(entered)
+        if (mode is Mode.Verify && entered.length >= MIN) tryVerify()
     }
 
     private fun erase() {
@@ -103,9 +118,9 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
             return
         }
         when (mode) {
-            is Mode.Verify -> if (mode.profile.checkPin(entered)) finish(entered) else {
-                message.text = string(R.string.pin_wrong)
-                reset()
+            is Mode.Verify -> when {
+                blockedSeconds() > 0 -> showWait()
+                else -> tryVerify()
             }
             is Mode.Create -> when (val previous = first) {
                 null -> {
@@ -120,6 +135,79 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
                 }
             }
         }
+    }
+
+    /** The candidate under check; PBKDF2 is slow enough on TV hardware to freeze the keys if run here. */
+    private var checking: String? = null
+
+    /**
+     * Checks [entered] off the main thread. A result that arrives after more digits were typed is
+     * dropped, so the newest PIN is the one that decides.
+     */
+    private fun tryVerify() {
+        val candidate = entered
+        if (candidate.length < MIN || checking == candidate) return
+        checking = candidate
+        val profile = mode.profile
+        scope.launch {
+            val matches = withContext(Dispatchers.Default) { profile.checkPin(candidate) }
+            if (checking == candidate) checking = null
+            if (!alive || entered != candidate) return@launch
+            if (matches) verified(candidate) else wrong()
+        }
+    }
+
+    /** The PIN matched: forget the failed tries and upgrade a legacy hash now that the PIN is known. */
+    private suspend fun verified(pin: String) {
+        Prefs.of(context).edit().remove(failuresKey).remove(blockedKey).apply()
+        val current = app.profiles.get(profileId) ?: mode.profile
+        if (PinHash.needsUpgrade(current.pinHash)) {
+            // Hashing blocks: the upgrade is worth the off-thread hop even once
+            val upgraded = withContext(Dispatchers.Default) { current.withPin(pin) }
+            app.profiles.save(upgraded)
+        }
+        finish(pin)
+    }
+
+    /** A wrong PIN: after three, the next tries wait longer and longer, kept across a screen recreate. */
+    private fun wrong() {
+        val prefs = Prefs.of(context)
+        val failures = prefs.getInt(failuresKey, 0) + 1
+        prefs.edit().putInt(failuresKey, failures).apply()
+        val cooldown = PinThrottle.cooldownMs(failures)
+        if (cooldown > 0) prefs.edit().putLong(blockedKey, System.currentTimeMillis() + cooldown).apply()
+        message.text = string(R.string.pin_wrong)
+        reset()
+        if (cooldown > 0) showWait()
+    }
+
+    /** Seconds left before the next try, rounded up; 0 when there is no wait. */
+    private fun blockedSeconds(): Long {
+        val left = Prefs.of(context).getLong(blockedKey, 0L) - System.currentTimeMillis()
+        return if (left > 0) (left + 999) / 1_000 else 0
+    }
+
+    private fun showWait() {
+        mainHandler.removeCallbacks(countdown)
+        countdown.run()
+    }
+
+    /** Keeps the remaining seconds on screen while the wait runs, then clears the message. */
+    private val countdown = object : Runnable {
+        override fun run() {
+            val left = blockedSeconds()
+            if (left <= 0) {
+                message.text = ""
+                return
+            }
+            message.text = string(R.string.prof_pin_wait, left)
+            mainHandler.postDelayed(this, 1_000)
+        }
+    }
+
+    override fun onShown(first: Boolean) {
+        super.onShown(first)
+        if (mode is Mode.Verify && blockedSeconds() > 0) showWait()
     }
 
     private fun finish(pin: String) {
