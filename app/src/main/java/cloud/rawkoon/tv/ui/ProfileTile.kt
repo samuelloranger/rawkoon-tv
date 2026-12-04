@@ -51,17 +51,6 @@ class ProfileTile(context: Context, val profile: Profile?, images: Images, manag
                     images.load(url, size, size, size / 2f, isCurrent = { alive }) { image.setImageBitmap(it) }
                 } ?: run { image.visibility = View.GONE }
             }
-            val badge = when {
-                managing -> Icon.PEN
-                profile.hasPin -> Icon.LOCK
-                else -> null
-            }
-            if (badge != null) {
-                val b = context.dp(29)
-                avatar.addView(icon(context, badge, 11.5f, Tokens.textSoft).apply {
-                    background = oval(Tokens.surfaceHigh).apply { setStroke(context.dp(2), Tokens.background) }
-                }, FrameLayout.LayoutParams(b, b, Gravity.BOTTOM or Gravity.END))
-            }
         } else {
             avatar.addView(icon(context, Icon.PLUS, 32f, Tokens.textMuted).apply {
                 background = GradientDrawable().apply {
@@ -76,6 +65,20 @@ class ProfileTile(context: Context, val profile: Profile?, images: Images, manag
         }
         ring.alpha = 0f
         avatar.addView(ring, FrameLayout.LayoutParams(size + gap * 2, size + gap * 2, Gravity.CENTER).apply { setMargins(-gap, -gap, -gap, -gap) })
+        // The manage/lock badge goes in after the ring, so the focus ring animating in never draws
+        // across it; it keeps its corner, straddling the disc's edge
+        val badge = when {
+            profile == null -> null
+            managing -> Icon.PEN
+            profile.hasPin -> Icon.LOCK
+            else -> null
+        }
+        if (badge != null) {
+            val b = context.dp(29)
+            avatar.addView(icon(context, badge, 11.5f, Tokens.textSoft).apply {
+                background = oval(Tokens.surfaceHigh).apply { setStroke(context.dp(2), Tokens.background) }
+            }, FrameLayout.LayoutParams(b, b, Gravity.BOTTOM or Gravity.END))
+        }
         addView(avatar, LayoutParams(size, size).apply { bottomMargin = context.dp(14) })
         addView(label(context, 16f, Tokens.textSoft, Fonts.bold(context)).apply {
             text = profile?.name ?: context.getString(R.string.add_profile)
