@@ -47,7 +47,10 @@ class ProgressReporter(
         val s = stream ?: return false
         if (started) return false
         started = true
-        scope.launch { service.reportStart(s, exo.currentPosition, !exo.playWhenReady) }
+        // Snapshot before launching: a report must carry the state it was made for, not a later one
+        val position = exo.currentPosition
+        val paused = !exo.playWhenReady
+        scope.launch { service.reportStart(s, position, paused) }
         main.removeCallbacks(timer)
         main.postDelayed(timer, REPORT_MS)
         return true
@@ -56,7 +59,10 @@ class ProgressReporter(
     fun progress() {
         val s = stream ?: return
         if (!started) return
-        scope.launch { service.reportProgress(s, exo.currentPosition, !exo.playWhenReady) }
+        // A remote pause and the tick can race: the position and pause state are read together here
+        val position = exo.currentPosition
+        val paused = !exo.playWhenReady
+        scope.launch { service.reportProgress(s, position, paused) }
     }
 
     /**

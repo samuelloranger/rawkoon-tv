@@ -107,4 +107,25 @@ class TrackMenus(
             restart(position, audio, subtitleIndex, s)
         }
     }
+
+    /** Another app picked an [audio] track by its stream index; one the stream doesn't have is ignored. */
+    fun setAudio(index: Int) {
+        val s = reporter.stream ?: return
+        if (s.audio.none { it.index == index }) return
+        series()?.let { id -> s.audio.firstOrNull { it.index == index }?.let { memory.rememberAudio(id, it) } }
+        switchTracks(index, s.subtitleIndex)
+    }
+
+    /** Another app picked a [subtitle] track by its stream index (-1 for off); one the stream doesn't have is ignored. */
+    fun setSubtitle(index: Int) {
+        val s = reporter.stream ?: return
+        if (index != SUBTITLES_OFF && s.subtitles.none { it.index == index }) return
+        series()?.let { memory.rememberSubtitle(it, s.subtitles.firstOrNull { track -> track.index == index }) }
+        switchTracks(s.audioIndex, index)
+    }
+
+    private companion object {
+        /** The index Jellyfin and this player use for "no subtitles". */
+        const val SUBTITLES_OFF = -1
+    }
 }

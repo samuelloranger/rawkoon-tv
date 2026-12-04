@@ -40,6 +40,8 @@ import org.jellyfin.sdk.model.api.PlaybackStopInfo
 import org.jellyfin.sdk.model.api.RepeatMode
 import org.jellyfin.sdk.model.api.request.GetEpisodesRequest
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
+import org.jellyfin.sdk.model.api.request.GetSeasonsRequest
+import org.jellyfin.sdk.model.api.request.PostCapabilitiesRequest
 
 /**
  * Jellyfin's side of playback for one profile: asks the server how to play an item for this TV
@@ -157,24 +159,57 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         display?.takeIf { it.isNotBlank() } ?: listOfNotNull(MediaInfo.languageName(language), codec?.uppercase()).joinToString(" · ").ifEmpty { "?" }
 
     /** Start, progress and stop go out one at a time, in the order they were made, so a late progress can't land after the stop. */
-    suspend fun reportStart(stream: Stream, positionMs: Long, paused: Boolean) = reported("start") {
-        api.sessionApi.reportPlaybackStart(
-            PlaybackStartInfo(
-                canSeek = true,
-                itemId = JellyfinSession.parseId(stream.itemId),
-                mediaSourceId = stream.mediaSourceId,
-                playSessionId = stream.playSessionId,
-                positionTicks = positionMs * TICKS_PER_MS,
-                isPaused = paused,
-                isMuted = false,
-                playMethod = stream.method,
-                audioStreamIndex = stream.audioIndex,
-                subtitleStreamIndex = stream.subtitleIndex,
-                repeatMode = RepeatMode.REPEAT_NONE,
-                playbackOrder = PlaybackOrder.DEFAULT,
-            ),
-        )
+    suspend fun reportStart(stream: Stream, positionMs: Long, paused: Boolean) {
+        // The session's capabilities first: another app may offer to control this TV only once it says it can
+        reportCapabilities(force = true)
+        reported("start") {
+            api.sessionApi.reportPlaybackStart(
+                PlaybackStartInfo(
+                    canSeek = true,
+                    itemId = JellyfinSession.parseId(stream.itemId),
+                    mediaSourceId = stream.mediaSourceId,
+                    playSessionId = stream.playSessionId,
+                    positionTicks = positionMs * TICKS_PER_MS,
+                    isPaused = paused,
+                    isMuted = false,
+                    playMethod = stream.method,
+                    audioStreamIndex = stream.audioIndex,
+                    subtitleStreamIndex = stream.subtitleIndex,
+                    repeatMode = RepeatMode.REPEAT_NONE,
+                    playbackOrder = PlaybackOrder.DEFAULT,
+                ),
+            )
+        }
     }
+
+    /**
+     * Tells Jellyfin this TV can be controlled by another app (pause, seek, volume, "Play on") and
+     * which commands it implements. The server keeps it by device, so this is asked again on every
+     * playback start and skipped while the same session already posted it here; [force] asks even
+     * then. A failed post is not remembered and is not an error: this app never depends on it.
+     */
+    suspend fun reportCapabilities(force: Boolean = false) {
+        val key = capabilityKey()
+        if (!force && synchronized(reportedCapabilities) { key in reportedCapabilities }) return
+        val posted = attempt("capabilities") {
+            api.sessionApi.postCapabilities(
+                PostCapabilitiesRequest(
+                    id = null,
+                    playableMediaTypes = RemoteCapabilities.playableMediaTypes,
+                    supportedCommands = RemoteCapabilities.generalCommands,
+                    supportsMediaControl = true,
+                    supportsPersistentIdentifier = true,
+                ),
+            )
+        }
+        if (posted == null) return
+        synchronized(reportedCapabilities) { reportedCapabilities += key }
+    }
+
+    /** What makes one session's capabilities its own: a changed profile, server or token posts again. */
+    private fun capabilityKey(): String =
+        listOf(session.profile.id, api.baseUrl.orEmpty(), session.profile.jellyfinToken, session.userId.toString(), api.deviceInfo.id)
+            .joinToString("|")
 
     suspend fun reportProgress(stream: Stream, positionMs: Long, paused: Boolean) = reported("progress") {
         api.sessionApi.reportPlaybackProgress(
@@ -267,6 +302,48 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         }
     }
 
+    /**
+     * The episode before [episode] in its show, for a remote PREVIOUS_TRACK: the one before it in
+     * its season, or the last of the season before when it opens one. The player keeps no queue or
+     * history, so this is what "previous" can honestly mean here.
+     */
+    suspend fun previousEpisode(episode: MediaItem): MediaItem? {
+        val series = episode.seriesId ?: return null
+        return attempt("previous episode") {
+            val season = episode.seasonId
+            val inSeason = seasonEpisodes(series, season)
+            val at = inSeason.indexOfFirst { it.id == episode.id }
+            // Not in the list the server returned: nothing safe to go back to
+            if (at < 0) return@attempt null
+            if (at > 0) return@attempt inSeason[at - 1]
+            // First of its season: the last episode of the season before, when there is one
+            val seasons = api.showApi.getSeasons(
+                GetSeasonsRequest(
+                    seriesId = JellyfinSession.parseId(series),
+                    userId = session.userId,
+                    enableImages = false,
+                    enableUserData = false,
+                ),
+            ).content.items
+            val seasonAt = seasons.indexOfFirst { it.id.toString() == season }
+            if (seasonAt <= 0) return@attempt null
+            seasonEpisodes(series, seasons[seasonAt - 1].id.toString()).lastOrNull()
+        }
+    }
+
+    /** The episodes of [seriesId] as the server orders them, optionally of one [seasonId]. */
+    private suspend fun seasonEpisodes(seriesId: String, seasonId: String?): List<MediaItem> =
+        api.showApi.getEpisodes(
+            GetEpisodesRequest(
+                seriesId = JellyfinSession.parseId(seriesId),
+                userId = session.userId,
+                seasonId = seasonId?.let(JellyfinSession::parseId),
+                enableImages = false,
+                enableUserData = false,
+                limit = EPISODE_SCAN_LIMIT,
+            ),
+        ).content.items.map { MediaItem.from(it, session.images) }
+
     /** Runs [block], giving null (and a log line) when it fails; cancellation is not a failure. */
     private inline fun <T> attempt(what: String, block: () -> T): T? = try {
         block()
@@ -315,6 +392,9 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         const val TICKS_PER_MS = 10_000L
         private const val TAG = "PlaybackService"
 
+        /** How many episodes one request may scan when looking for the one before another. */
+        private const val EPISODE_SCAN_LIMIT = 500
+
         /**
          * The version the profile assumes when the server's can't be read: the oldest one this app
          * supports, so the profile asks for nothing a supported server can't do. It only decides
@@ -324,6 +404,9 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         private val reportLock = Mutex()
         private val profileLock = Mutex()
         private val cachedProfiles = mutableMapOf<ProfileKey, DeviceProfile>()
+
+        /** Sessions whose capabilities posted from this process; guarded by its own monitor. */
+        private val reportedCapabilities = mutableSetOf<String>()
     }
 }
 

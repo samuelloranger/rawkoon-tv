@@ -23,6 +23,7 @@ import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.jellyfin.nextChapterStart
 import cloud.rawkoon.tv.jellyfin.previousChapterStart
 import cloud.rawkoon.tv.jellyfin.unhideSeries
+import cloud.rawkoon.tv.live.RemoteCommand
 import cloud.rawkoon.tv.playback.PlaybackService
 import cloud.rawkoon.tv.playback.RememberedTracks
 import cloud.rawkoon.tv.playback.Stream
@@ -54,8 +55,12 @@ import cloud.rawkoon.tv.ui.fill
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import org.jellyfin.sdk.model.api.GeneralCommand
+import org.jellyfin.sdk.model.api.GeneralCommandType
 import org.jellyfin.sdk.model.api.MediaSegmentType
 import org.jellyfin.sdk.model.api.PlayMethod
+import org.jellyfin.sdk.model.api.PlaystateCommand
+import org.jellyfin.sdk.model.api.PlaystateRequest
 
 /**
  * The player: the video full screen, and over it, while shown, the title, the seek bar with
@@ -66,13 +71,24 @@ import org.jellyfin.sdk.model.api.PlayMethod
  * handles the keys.
  */
 @OptIn(UnstableApi::class)
-class PlayerScreen(activity: MainActivity, private val session: JellyfinSession, private var item: MediaItem) : Screen(activity) {
+class PlayerScreen(
+    activity: MainActivity,
+    private val session: JellyfinSession,
+    private var item: MediaItem,
+    private val initialStartMs: Long? = null,
+    private val initialAudioIndex: Int? = null,
+    private val initialSubtitleIndex: Int? = null,
+    private val initialMediaSourceId: String? = null,
+) : Screen(activity) {
     override val view = FrameLayout(context).apply {
         setBackgroundColor(Color.BLACK)
         // Park focus here while the controls are hidden, rather than on an invisible button.
         isFocusable = true
     }
     override val slides get() = false
+
+    /** The player shows a profile's session too: another app may pause, seek or stop it. */
+    override val remoteSession: JellyfinSession get() = session
     private val service = PlaybackService(context, session)
     private val settings = PlayerSettings.read(context, session.profile.id)
     private val player = VideoPlayer(context, service.authorization, service.serverUrl, settings.skipBackMs, settings.skipForwardMs, Prefs.assDirectPlay(context))
@@ -229,6 +245,31 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
             }
         }
         chrome.setChrome(true)
+    }
+
+    /**
+     * Jellyfin's "Play on" over this player: the item asked for at a given position (or the
+     * item's own resume point), with the tracks it named. Naming the item already playing resumes
+     * it rather than restarting what nobody asked to restart.
+     */
+    fun playRemote(target: MediaItem, startMs: Long?, audio: Int?, subtitle: Int?, mediaSourceId: String?) {
+        if (target.id == item.id && startMs == null) {
+            displayMatcher.dropAutoResume()
+            player.exo.play()
+            chrome.setChrome(true)
+            return
+        }
+        episodePanel.close()
+        chapterPanel.close()
+        menus.close()
+        skipper.stopCountdown()
+        reporter.stop(player.exo.currentPosition)
+        player.exo.pause()
+        scrub.reset()
+        next = null
+        skipper.reset()
+        triedTranscode = false
+        start(target, startMs ?: settings.startPosition(target.resumeMs), audio, subtitle, mediaSourceId)
     }
 
     /**
@@ -460,8 +501,81 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
         val exo = player.exo
         exo.seekTo(seekTarget(exo.currentPosition, deltaMs, durationMs()))
         updateProgress()
+        // A skip lands right away, and a remote one should report it without waiting for the next tick
+        if (reporter.started) reporter.progress()
         chrome.scheduleHide()
     }
+
+    // --- Remote control ------------------------------------------------------------------------
+
+    /** Another app's command: playstate goes to the video, the player's own keys stay here, the rest is device-wide. */
+    override fun onRemoteCommand(command: RemoteCommand) {
+        when (command) {
+            is RemoteCommand.Playstate -> applyPlaystate(command.request)
+            is RemoteCommand.General -> when (command.command.name) {
+                GeneralCommandType.TOGGLE_OSD -> chrome.setChrome(!chrome.shown)
+                GeneralCommandType.SET_AUDIO_STREAM_INDEX -> indexArgument(command.command)?.let(menus::setAudio)
+                GeneralCommandType.SET_SUBTITLE_STREAM_INDEX -> indexArgument(command.command)?.let(menus::setSubtitle)
+                else -> super.onRemoteCommand(command)
+            }
+            // A Play that names another item is handled by MainActivity, which opens a player on it
+            is RemoteCommand.Play -> {}
+        }
+    }
+
+    /** Applies what Jellyfin's web or mobile player asked: the same acts as the TV's own keys. */
+    private fun applyPlaystate(request: PlaystateRequest) {
+        when (request.command) {
+            PlaystateCommand.STOP -> close()
+            PlaystateCommand.PAUSE -> {
+                displayMatcher.dropAutoResume()
+                player.exo.pause()
+            }
+            PlaystateCommand.UNPAUSE -> player.exo.play()
+            PlaystateCommand.SEEK -> request.seekPositionTicks?.let { seekToMs(it / PlaybackService.TICKS_PER_MS) }
+            PlaystateCommand.REWIND -> seekBy(-settings.skipBackMs)
+            PlaystateCommand.FAST_FORWARD -> seekBy(settings.skipForwardMs)
+            PlaystateCommand.PLAY_PAUSE -> togglePause()
+            PlaystateCommand.NEXT_TRACK -> if (next != null) playNext(auto = false)
+            PlaystateCommand.PREVIOUS_TRACK -> playPrevious()
+        }
+    }
+
+    /** Seeks to a remote position, clamped to the film: a server can name a spot past the end. */
+    private fun seekToMs(positionMs: Long) {
+        val end = durationMs()
+        val target = if (end > 0) positionMs.coerceIn(0, end) else positionMs.coerceAtLeast(0)
+        player.exo.seekTo(target)
+        updateProgress()
+        if (reporter.started) reporter.progress()
+        chrome.scheduleHide()
+    }
+
+    /**
+     * The episode before this one. The player keeps no queue or history, so "previous track" means
+     * the previous episode of the show; on a film, or at the show's start, it does nothing.
+     */
+    private fun playPrevious() {
+        val current = item
+        if (!current.isEpisode) return
+        skipper.stopCountdown()
+        scope.launch {
+            val previous = try {
+                service.previousEpisode(current)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+            // Another item started while the lookup ran: the command belongs to what is gone
+            if (previous == null || item.id != current.id) return@launch
+            switchTo(previous, player.exo.currentPosition)
+        }
+    }
+
+    /** A command's "Index" argument, whatever case Jellyfin sent the key in. */
+    private fun indexArgument(command: GeneralCommand): Int? =
+        command.arguments.entries.firstOrNull { it.key.equals("Index", ignoreCase = true) }?.value?.toIntOrNull()
 
     // --- Keys and lifecycle --------------------------------------------------------------------
 
@@ -597,7 +711,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
     // Last, once every property above is set: the player starts calling back right away
     init {
         player.exo.addListener(listener)
-        start(item, settings.startPosition(item.resumeMs))
+        start(item, initialStartMs ?: settings.startPosition(item.resumeMs), initialAudioIndex, initialSubtitleIndex, initialMediaSourceId)
     }
 
     private companion object {

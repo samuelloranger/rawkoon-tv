@@ -133,6 +133,7 @@
     <string name="subtitles_off">Aucun</string>
     <string name="time_remaining">−%1$s</string>
     <string name="playback_error">Impossible de lire cette vidéo (%1$s).</string>
+    <string name="remote_play_failed">Impossible de démarrer ce titre depuis l\'autre appareil.</string>
     <string name="rewind">Reculer de %1$d secondes</string>
     <string name="forward">Avancer de %1$d secondes</string>
     <string name="play_pause">Lecture ou pause</string>
