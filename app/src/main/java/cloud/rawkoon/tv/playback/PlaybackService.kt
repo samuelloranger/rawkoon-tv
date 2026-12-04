@@ -4,10 +4,12 @@ import android.content.Context
 import android.util.Log
 import cloud.rawkoon.tv.data.FeaturePrefs
 import cloud.rawkoon.tv.data.Prefs
+import cloud.rawkoon.tv.jellyfin.Chapter
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.jellyfin.MediaInfo
 import cloud.rawkoon.tv.jellyfin.ServerVersionGate
+import cloud.rawkoon.tv.jellyfin.chaptersOf
 import cloud.rawkoon.tv.playback.profile.createDeviceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +40,7 @@ import org.jellyfin.sdk.model.api.PlaybackStopInfo
 import org.jellyfin.sdk.model.api.RepeatMode
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
 import org.jellyfin.sdk.model.api.request.GetEpisodesRequest
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 
 /**
  * Jellyfin's side of playback for one profile: asks the server how to play an item for this TV
@@ -218,6 +221,21 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
             itemId = JellyfinSession.parseId(itemId),
             includeSegmentTypes = listOf(MediaSegmentType.INTRO, MediaSegmentType.RECAP, MediaSegmentType.OUTRO, MediaSegmentType.PREVIEW),
         ).content.items.map { Segment(it.type, it.startTicks / TICKS_PER_MS, it.endTicks / TICKS_PER_MS) }
+    } ?: emptyList()
+
+    /**
+     * The item's chapters, from the file's tags or Jellyfin's metadata; empty when it has none.
+     * The library's item endpoint leaves them out unless they are asked for, so this asks.
+     */
+    suspend fun chapters(itemId: String): List<Chapter> = attempt("chapters") {
+        api.libraryApi.getItems(
+            GetItemsRequest(
+                userId = session.userId,
+                ids = listOf(JellyfinSession.parseId(itemId)),
+                fields = listOf(ItemFields.CHAPTERS),
+                limit = 1,
+            ),
+        ).content.items.firstOrNull()?.let(::chaptersOf).orEmpty()
     } ?: emptyList()
 
     /** The smallest set of thumbnails at least [minWidth] pixels wide, or the largest there is. */
