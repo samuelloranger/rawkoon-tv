@@ -1,8 +1,6 @@
 package cloud.rawkoon.tv.screens
 
 import android.graphics.Color
-import android.os.Handler
-import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.widget.FrameLayout
