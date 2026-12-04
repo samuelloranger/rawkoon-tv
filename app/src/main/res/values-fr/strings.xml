@@ -45,7 +45,7 @@
     <string name="pin_confirm">Entre-le à nouveau</string>
     <string name="pin_wrong">NIP incorrect</string>
     <string name="pin_mismatch">Les NIP ne correspondent pas. Recommence.</string>
-    <string name="pin_too_short">Un NIP a au moins 4 chiffres</string>
+    <string name="pin_too_short">Un NIP fait 4 chiffres</string>
 
     <string name="switch_profile">Changer de profil</string>
     <string name="nav_search">Recherche</string>

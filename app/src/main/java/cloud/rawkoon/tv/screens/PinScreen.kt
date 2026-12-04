@@ -99,12 +99,12 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
             showWait()
             return
         }
-        if (entered.length >= MAX) return
+        if (entered.length >= LENGTH) return
         entered += digit
         message.text = ""
         render()
         // A right PIN opens at once; a wrong one waits for the check key
-        if (mode is Mode.Verify && entered.length >= MIN) tryVerify()
+        if (mode is Mode.Verify && entered.length >= LENGTH) tryVerify()
     }
 
     private fun erase() {
@@ -113,7 +113,7 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
     }
 
     private fun submit() {
-        if (entered.length < MIN) {
+        if (entered.length < LENGTH) {
             message.text = string(R.string.pin_too_short)
             return
         }
@@ -141,12 +141,13 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
     private var checking: String? = null
 
     /**
-     * Checks [entered] off the main thread. A result that arrives after more digits were typed is
-     * dropped, so the newest PIN is the one that decides.
+     * Checks [entered] off the main thread: PBKDF2 takes long enough on TV hardware to freeze the
+     * keys if run here. The digits cannot change before the answer lands — they are already at
+     * [LENGTH] and only erase can go back — so a mismatch is the one just typed.
      */
     private fun tryVerify() {
         val candidate = entered
-        if (candidate.length < MIN || checking == candidate) return
+        if (candidate.length < LENGTH || checking == candidate) return
         checking = candidate
         val profile = mode.profile
         scope.launch {
@@ -234,8 +235,8 @@ class PinScreen(activity: MainActivity, private val mode: Mode, private val onDo
     }
 
     private companion object {
-        const val MIN = 4
-        const val MAX = 8
+        /** Four digits, no more and no fewer: the dots and the auto-check assume it. */
+        const val LENGTH = 4
     }
 }
 

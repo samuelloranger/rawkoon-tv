@@ -49,7 +49,7 @@
     <string name="pin_confirm">Enter it again</string>
     <string name="pin_wrong">Wrong PIN</string>
     <string name="pin_mismatch">The PINs don\'t match. Start over.</string>
-    <string name="pin_too_short">A PIN has at least 4 digits</string>
+    <string name="pin_too_short">A PIN is 4 digits</string>
 
     <string name="switch_profile">Switch profile</string>
     <string name="nav_search">Search</string>
