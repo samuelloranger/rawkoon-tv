@@ -15,6 +15,7 @@
     <string name="person_died">Décès : %1$s</string>
     <plurals name="person_age">
         <item quantity="one">%d an</item>
+        <item quantity="many">%d ans</item>
         <item quantity="other">%d ans</item>
     </plurals>
 </resources>

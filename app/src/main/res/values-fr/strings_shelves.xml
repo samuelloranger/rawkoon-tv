@@ -16,11 +16,13 @@
 
     <plurals name="rk_shelf_count">
         <item quantity="one">%d étagère</item>
+        <item quantity="many">%d étagères</item>
         <item quantity="other">%d étagères</item>
     </plurals>
 
     <plurals name="rk_shelf_titles">
         <item quantity="one">%d titre</item>
+        <item quantity="many">%d titres</item>
         <item quantity="other">%d titres</item>
     </plurals>
 </resources>

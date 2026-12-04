@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Managing a profile on "Who's watching?" -->
+    <string name="prof_rename">Rename</string>
+    <string name="prof_rename_title">Rename profile</string>
+    <string name="prof_rename_hint">The name shown on this TV. The Jellyfin account keeps its own.</string>
+    <string name="prof_name_label">Profile name</string>
+    <string name="prof_name_blank">Enter a name.</string>
+    <string name="prof_save">Save</string>
+    <string name="prof_avatar">Change avatar</string>
+    <string name="prof_avatar_title">Choose an avatar</string>
+    <string name="prof_avatar_hint">Shown on this TV only. The server picture stays as it is.</string>
+    <string name="prof_avatar_server">Server picture</string>
+    <string name="prof_avatar_preset">Avatar %1$d</string>
+    <string name="prof_move_left">Move left</string>
+    <string name="prof_move_right">Move right</string>
+    <string name="prof_sign_out">Sign out</string>
+
+    <!-- A PIN tried too often -->
+    <string name="prof_pin_wait">Too many tries. Try again in %1$d s.</string>
+
+    <!-- Settings rows -->
+    <string name="prof_preferred_audio">Preferred audio language</string>
+    <string name="prof_update_channel">Update channel</string>
+    <string name="prof_channel_stable">Stable</string>
+    <string name="prof_channel_beta">Beta</string>
+</resources>

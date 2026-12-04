@@ -1,7 +1,6 @@
 package cloud.rawkoon.tv.data
 
 import org.json.JSONObject
-import java.security.MessageDigest
 import java.util.UUID
 
 /**
@@ -23,12 +22,20 @@ data class Profile(
     val rawkoonAdmin: Boolean? = null,
     val pinHash: String? = null,
     val lastUsed: Long = 0L,
+    /** Where the person put this tile by hand; ties fall back to [lastUsed] then the name. */
+    val order: Int = 0,
+    /**
+     * A local avatar choice (an index into the presets the picker offers), on top of the Jellyfin
+     * picture. Null means the server's picture, or the name's initial when it has none. Local on
+     * purpose: a chosen avatar is not uploaded to Jellyfin.
+     */
+    val avatarPreset: Int? = null,
 ) {
     val hasPin: Boolean get() = pinHash != null
 
-    fun checkPin(pin: String) = pinHash != null && pinHash == hashPin(id, pin)
+    fun checkPin(pin: String) = PinHash.verify(pinHash, id, pin)
 
-    fun withPin(pin: String?) = copy(pinHash = pin?.takeIf { it.isNotEmpty() }?.let { hashPin(id, it) })
+    fun withPin(pin: String?) = copy(pinHash = pin?.takeIf { it.isNotEmpty() }?.let(PinHash::hash))
 
     /** Same Jellyfin account on the same server: signing in again updates it instead of adding a twin. */
     fun sameAccount(other: Profile) =
@@ -47,6 +54,8 @@ data class Profile(
         .putOpt("rawkoonAdmin", rawkoonAdmin)
         .putOpt("pinHash", pinHash)
         .put("lastUsed", lastUsed)
+        .put("order", order)
+        .putOpt("avatarPreset", avatarPreset)
 
     companion object {
         fun newId(): String = UUID.randomUUID().toString()
@@ -64,12 +73,10 @@ data class Profile(
             rawkoonAdmin = if (json.has("rawkoonAdmin")) json.optBoolean("rawkoonAdmin") else null,
             pinHash = json.optStringOrNull("pinHash"),
             lastUsed = json.optLong("lastUsed"),
+            // Absent in files written before profiles could be moved: their place comes from lastUsed
+            order = json.optIntOrNull("order") ?: 0,
+            avatarPreset = json.optIntOrNull("avatarPreset"),
         )
-
-        /** Salted with the profile id, so two profiles with the same PIN don't share a hash. */
-        fun hashPin(profileId: String, pin: String): String =
-            MessageDigest.getInstance("SHA-256").digest("rawkoon-pin:$profileId:$pin".toByteArray())
-                .joinToString("") { "%02x".format(it) }
 
         fun sameUrl(a: String, b: String) = a.trim().trimEnd('/').equals(b.trim().trimEnd('/'), ignoreCase = true)
     }

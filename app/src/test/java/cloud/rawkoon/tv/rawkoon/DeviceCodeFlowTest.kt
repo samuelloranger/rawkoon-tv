@@ -17,7 +17,7 @@ class DeviceCodeFlowTest {
         val polled = mutableListOf<String>()
         private var issued = 0
 
-        suspend fun run(): String? = DeviceCodeFlow.run(
+        suspend fun run(from: DeviceCode? = null): String? = DeviceCodeFlow.run(
             requestCode = { codes[issued++] },
             poll = { device ->
                 polled += device
@@ -28,6 +28,7 @@ class DeviceCodeFlowTest {
             },
             onCode = { shown += it },
             pause = { pauses += it },
+            from = from,
         )
     }
 
@@ -82,5 +83,22 @@ class DeviceCodeFlowTest {
         } catch (e: java.io.IOException) {
             assertEquals("offline ${DeviceCodeFlow.MAX_POLL_FAILURES - 1}", e.message)
         }
+    }
+
+    @Test
+    fun `resuming polls the code already on screen instead of asking for a new one`() = runBlocking {
+        val script = Script(listOf(DevicePoll.Pending, DevicePoll.Granted("t")), listOf(code(2)))
+        assertEquals("t", script.run(from = code(1, interval = 2)))
+        assertEquals(listOf("device-1", "device-1"), script.polled)
+        assertEquals(1, script.shown.size)
+        assertEquals(listOf(2_000L, 2_000L), script.pauses)
+    }
+
+    @Test
+    fun `a resumed code that expired is replaced`() = runBlocking {
+        val script = Script(listOf(DevicePoll.Expired, DevicePoll.Granted("t")), listOf(code(2, interval = 2)))
+        assertEquals("t", script.run(from = code(1)))
+        assertEquals(listOf("device-1", "device-2"), script.polled)
+        assertEquals(2, script.shown.size)
     }
 }

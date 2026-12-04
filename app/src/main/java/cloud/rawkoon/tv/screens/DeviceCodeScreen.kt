@@ -3,6 +3,8 @@ package cloud.rawkoon.tv.screens
 import android.view.View
 import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
+import cloud.rawkoon.tv.data.Profile
+import cloud.rawkoon.tv.rawkoon.DeviceCode
 import cloud.rawkoon.tv.rawkoon.DeviceCodeFlow
 import cloud.rawkoon.tv.rawkoon.RawkoonClient
 import cloud.rawkoon.tv.rawkoon.signInMessage
@@ -18,7 +20,12 @@ import kotlin.coroutines.coroutineContext
  * and hands the token to the screen, and a failure puts its message under the code with [retry].
  * The screen adds the views and decides what the token is for.
  */
-abstract class DeviceCodeScreen(activity: MainActivity, title: String, hint: String) : FormScreen(activity, title, hint) {
+abstract class DeviceCodeScreen(
+    activity: MainActivity,
+    title: String,
+    hint: String,
+    replaces: Profile? = null,
+) : FormScreen(activity, title, hint, replaces) {
     protected val panel = DeviceCodePanel(context)
     protected val retry = PillButton(context, string(R.string.try_again), primary = true).apply { visibility = View.GONE }
     private var job: Job? = null
@@ -26,10 +33,17 @@ abstract class DeviceCodeScreen(activity: MainActivity, title: String, hint: Str
     private var restart: (() -> Unit)? = null
     private var suspended = false
 
-    /** Asks [client] for a code, shows it, and passes the approved token to [onToken]; a new run replaces one under way. */
-    protected fun runFlow(client: RawkoonClient, onToken: suspend (String) -> Unit) {
+    /** The code on screen: a resume polls it again instead of asking for a new one. */
+    private var device: DeviceCode? = null
+
+    /**
+     * Asks [client] for a code, shows it, and passes the approved token to [onToken]; a new run
+     * replaces one under way. [fresh] false resumes an interrupted run on the code already shown.
+     */
+    protected fun runFlow(client: RawkoonClient, fresh: Boolean = true, onToken: suspend (String) -> Unit) {
         job?.cancel()
-        restart = { runFlow(client, onToken) }
+        if (fresh) device = null
+        restart = { runFlow(client, fresh = false, onToken = onToken) }
         suspended = false
         retry.visibility = View.GONE
         status.text = ""
@@ -37,7 +51,7 @@ abstract class DeviceCodeScreen(activity: MainActivity, title: String, hint: Str
             try {
                 polling = true
                 val token = try {
-                    DeviceCodeFlow.run(client, panel::show)
+                    DeviceCodeFlow.run(client, { code -> device = code; panel.show(code) }, from = device)
                 } finally {
                     // A cancelled older run unwinds late: it must not clear the flag of the run that replaced it
                     if (job === coroutineContext[Job]) polling = false

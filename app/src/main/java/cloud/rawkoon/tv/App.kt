@@ -80,7 +80,12 @@ class App : Application() {
 object Language {
     fun wrap(base: Context): Context {
         val choice = Prefs.language(base)
-        if (choice == "system") return base
+        if (choice == "system") {
+            // A forced language set the process default before this recreation: put the TV's back,
+            // so dates and number formats follow it again
+            Locale.setDefault(base.resources.configuration.locales[0])
+            return base
+        }
         val locale = Locale.forLanguageTag(choice)
         Locale.setDefault(locale)
         val config = Configuration(base.resources.configuration).apply { setLocale(locale) }
