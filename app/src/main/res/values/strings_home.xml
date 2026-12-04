@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home rows added after the first release. Every name is prefixed home_ and lives here rather
+     than in strings.xml, so a row's title and its translations stay together. -->
+<resources>
+    <string name="home_recommended">Recommended</string>
+</resources>

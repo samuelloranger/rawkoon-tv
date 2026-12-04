@@ -22,6 +22,7 @@ import org.jellyfin.sdk.api.client.extensions.imageApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.remoteImageApi
 import org.jellyfin.sdk.api.client.extensions.showApi
+import org.jellyfin.sdk.api.client.extensions.suggestionApi
 import org.jellyfin.sdk.api.client.extensions.userApi
 import org.jellyfin.sdk.api.client.extensions.userDataApi
 import org.jellyfin.sdk.api.client.extensions.userViewApi
@@ -39,6 +40,7 @@ import org.jellyfin.sdk.model.api.request.GetNextUpRequest
 import org.jellyfin.sdk.model.api.request.GetResumeItemsRequest
 import org.jellyfin.sdk.model.api.request.GetSeasonsRequest
 import org.jellyfin.sdk.model.api.request.GetSimilarItemsRequest
+import org.jellyfin.sdk.model.api.request.GetSuggestionsRequest
 
 /** The SDK, set up once with this app's name and the device id Jellyfin already knows this TV by. */
 object JellyfinSdk {
@@ -87,9 +89,9 @@ class JellyfinSession(context: Context, val profile: Profile) {
     }
 
     /**
-     * The home rows: continue watching, next up, then the latest additions of each movie and show
-     * library, in the user's library order. Rows that come back empty are left out, and a row that
-     * fails is dropped on its own; the call only fails when every row did.
+     * The home rows: continue watching, next up, the account's suggestions, then the latest additions
+     * of each movie and show library, in the user's library order. Rows that come back empty are left
+     * out, and a row that fails is dropped on its own; the call only fails when every row did.
      */
     suspend fun homeRows(fetch: HomeFetch = HomeFetch()): List<HomeRow> = withContext(Dispatchers.Default) { loadHomeRows(fetch) }
 
@@ -114,6 +116,16 @@ class JellyfinSession(context: Context, val profile: Profile) {
                 HomeRow("nextup", strings.getString(R.string.row_next_up), withoutSeries(items.map { MediaItem.from(it, images) }, Prefs.nextUpHidden(strings, profile.id)), landscape = true)
             }
         }
+        val recommended = async {
+            attempt {
+                // The official client's parameters: videos, no total, in the server's own order. A
+                // server that doesn't offer suggestions fails this row alone (see [Suggestions]).
+                val items = api.suggestionApi.getSuggestions(
+                    GetSuggestionsRequest(userId = userId, mediaType = listOf(MediaType.VIDEO), limit = fetch.limit, enableTotalRecordCount = false),
+                ).content.items
+                Suggestions.row(items.map { MediaItem.from(it, images) }, strings.getString(R.string.home_recommended))
+            }
+        }
         val latest = async {
             val views = attempt {
                 api.userViewApi.getUserViews(userId = userId).content.items
@@ -132,7 +144,7 @@ class JellyfinSession(context: Context, val profile: Profile) {
                 }.awaitAll()
             }
         }
-        val results = listOf(resume.await(), nextUp.await()) + latest.await()
+        val results = listOf(resume.await(), nextUp.await(), recommended.await()) + latest.await()
         val rows = results.mapNotNull { it.getOrNull() }
         if (rows.isEmpty()) results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
         rows.filter { it.items.isNotEmpty() }
