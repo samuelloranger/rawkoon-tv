@@ -2,6 +2,7 @@ package cloud.rawkoon.tv.playback
 
 import android.content.Context
 import android.util.Log
+import cloud.rawkoon.tv.data.FeaturePrefs
 import cloud.rawkoon.tv.data.Prefs
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
@@ -64,7 +65,8 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
      * [direct] false asks for a transcode, after a file the TV couldn't play after all. Jellyfin
      * ignores [audioIndex] and [subtitleIndex] unless [mediaSourceId] names the source they belong to.
      * [remembered], the tracks last picked on the item's show, overrides the server's own choice
-     * when it finds tracks like them. [maxBitrateMbps] replaces the setting's cap.
+     * when it finds tracks like them, and the profile's [preferredAudio] language when it finds one;
+     * a track picked on the show wins over the preference. [maxBitrateMbps] replaces the setting's cap.
      */
     suspend fun stream(
         item: MediaItem,
@@ -75,6 +77,7 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         direct: Boolean = true,
         remembered: RememberedTracks? = null,
         maxBitrateMbps: Int = Prefs.maxBitrateMbps(context),
+        preferredAudio: String = FeaturePrefs.AUDIO_AUTO,
     ): Stream {
         val itemId = JellyfinSession.parseId(item.id)
         val quality = ProfileSettings.read(context, maxBitrateMbps)
@@ -125,15 +128,14 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         }
         val defaultAudio = playedAudioIndex(method, source.transcodingUrl, audioIndex, source.defaultAudioStreamIndex)
         val defaultSubtitle = subtitleIndex ?: source.defaultSubtitleStreamIndex ?: -1
-        if (remembered != null) {
-            // The server picked by the profile's languages; ask again when the show's own picks differ
-            val (rememberedAudio, rememberedSubtitle) = rememberedIndices(remembered, audio, subtitles)
-            val wantAudio = rememberedAudio.takeIf { audioIndex == null }
-            val wantSubtitle = rememberedSubtitle.takeIf { subtitleIndex == null }
-            if ((wantAudio != null && wantAudio != defaultAudio) || (wantSubtitle != null && wantSubtitle != defaultSubtitle)) {
-                // Only the remembered kinds are pinned: the server still picks the other, for the new audio
-                return stream(item, startMs, wantAudio ?: audioIndex, wantSubtitle ?: subtitleIndex, source.id, direct, maxBitrateMbps = maxBitrateMbps)
-            }
+        // The show's own picks and the profile's audio language, when neither was asked for already
+        val remembered = remembered?.let { rememberedIndices(it, audio, subtitles) }
+        // A track asked for is pinned for good: a stream the server built around another one is not asked for again
+        val wantAudio = if (audioIndex == null) preferredAudioIndex(preferredAudio, audio, remembered?.first) else null
+        val wantSubtitle = if (subtitleIndex == null) remembered?.second else null
+        if ((wantAudio != null && wantAudio != defaultAudio) || (wantSubtitle != null && wantSubtitle != defaultSubtitle)) {
+            // Only the kinds just worked out are pinned: the server still picks anything else
+            return stream(item, startMs, wantAudio ?: audioIndex, wantSubtitle ?: subtitleIndex, source.id, direct, maxBitrateMbps = maxBitrateMbps)
         }
         return Stream(
             itemId = item.id,
@@ -325,3 +327,14 @@ internal fun streamAudioIndex(method: PlayMethod, transcodingUrl: String?): Int?
  */
 internal fun playedAudioIndex(method: PlayMethod, transcodingUrl: String?, requested: Int?, default: Int?): Int? =
     streamAudioIndex(method, transcodingUrl) ?: requested ?: default
+
+/**
+ * The audio to ask Jellyfin for: the track picked on the show when there is one, else the first
+ * in the profile's [preference] language, else null (the server's own choice). A remembered
+ * [rememberedIndex] wins over the preference: someone who picked a track on this show meant it.
+ */
+internal fun preferredAudioIndex(preference: String, tracks: List<Track>, rememberedIndex: Int? = null): Int? {
+    rememberedIndex?.let { return it }
+    if (preference == FeaturePrefs.AUDIO_AUTO) return null
+    return tracks.firstOrNull { FeaturePrefs.audioMatches(preference, it.language) }?.index
+}

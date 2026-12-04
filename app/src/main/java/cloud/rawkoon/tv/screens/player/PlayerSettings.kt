@@ -1,6 +1,7 @@
 package cloud.rawkoon.tv.screens.player
 
 import android.content.Context
+import cloud.rawkoon.tv.data.FeaturePrefs
 import cloud.rawkoon.tv.data.MatchDisplay
 import cloud.rawkoon.tv.data.Prefs
 import cloud.rawkoon.tv.data.SkipMode
@@ -20,6 +21,8 @@ class PlayerSettings private constructor(
     val stillWatchingAfter: Int,
     val matchDisplay: MatchDisplay,
     val subtitleStyle: SubtitleStyle,
+    /** The profile's audio language ([FeaturePrefs.AUDIO_AUTO] to leave the choice to the server). */
+    val audioLanguage: String,
 ) {
     /** What to do with a segment of [type]; types the server doesn't list as skippable are left alone. */
     fun modeFor(type: MediaSegmentType): SkipMode = segmentModes[type] ?: SkipMode.NONE
@@ -28,7 +31,7 @@ class PlayerSettings private constructor(
     fun startPosition(resumeMs: Long): Long = rewoundStart(resumeMs, rewindOnResumeMs)
 
     companion object {
-        fun read(context: Context) = PlayerSettings(
+        fun read(context: Context, profileId: String) = PlayerSettings(
             skipBackMs = Prefs.skipBackSeconds(context) * 1_000L,
             skipForwardMs = Prefs.skipForwardSeconds(context) * 1_000L,
             rewindOnResumeMs = Prefs.resumeRewindSeconds(context) * 1_000L,
@@ -46,6 +49,7 @@ class PlayerSettings private constructor(
                 Prefs.subtitleSize(context), Prefs.subtitleColor(context),
                 Prefs.subtitleBackground(context), Prefs.subtitleEdge(context),
             ),
+            audioLanguage = FeaturePrefs.audioLanguage(context, profileId),
         )
     }
 }

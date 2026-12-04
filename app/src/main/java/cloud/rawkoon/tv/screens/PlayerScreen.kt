@@ -72,7 +72,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
     }
     override val slides get() = false
     private val service = PlaybackService(context, session)
-    private val settings = PlayerSettings.read(context)
+    private val settings = PlayerSettings.read(context, session.profile.id)
     private val player = VideoPlayer(context, service.authorization, service.serverUrl, settings.skipBackMs, settings.skipForwardMs, Prefs.assDirectPlay(context))
     private val autoplay = AutoplayTracker(settings.stillWatchingAfter)
     private val displayMatcher = DisplayMatcher(activity, player.exo, mainHandler, settings.matchDisplay)
@@ -190,7 +190,10 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
                 // The next episode asked for ahead serves when nothing it was asked with has changed since
                 val ready = prefetched?.takeIf { it == Prefetched(target.id, startMs, remembered, menus.maxBitrateMbps, it.stream) && audio == null && subtitleIndex == null && mediaSourceId == null && direct }
                 prefetched = null
-                val s = ready?.stream ?: service.stream(target, startMs, audio, subtitleIndex, mediaSourceId, direct = direct, remembered = remembered, maxBitrateMbps = menus.maxBitrateMbps)
+                val s = ready?.stream ?: service.stream(
+                    target, startMs, audio, subtitleIndex, mediaSourceId, direct = direct, remembered = remembered,
+                    maxBitrateMbps = menus.maxBitrateMbps, preferredAudio = settings.audioLanguage,
+                )
                 reporter.stream = s
                 player.load(s, startMs)
                 chrome.nextButton.visibility = if (target.isEpisode) View.VISIBLE else View.GONE
@@ -332,7 +335,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
         val bitrate = menus.maxBitrateMbps
         prefetchJob = scope.launch {
             val s = try {
-                service.stream(target, startMs, remembered = remembered, maxBitrateMbps = bitrate)
+                service.stream(target, startMs, remembered = remembered, maxBitrateMbps = bitrate, preferredAudio = settings.audioLanguage)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
