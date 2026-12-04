@@ -223,16 +223,35 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
 
     override fun onLive(kinds: Set<LiveKind>) = refresh()
 
-    /** Reads the title again for the progress, the checks and the episode to play next; the rows under it stay. */
+    /**
+     * Reads the title again for the progress, the checks and the episode to play next; the rows
+     * under it stay. The three steps stand on their own: a failed next-episode read keeps the
+     * details just read and the episode the page already had, rather than dropping both.
+     */
     private fun refresh() {
         refreshJob?.cancel()
         refreshJob = scope.launch {
-            runCatching {
-                app.awaitStop()
-                val d = session.details(start.id)
-                actions.next = if (start.kind == MediaItem.Kind.SERIES) session.nextEpisode(start.id) else null
-                item = d.item
-                actions.bind(d.item)
+            app.awaitStop()
+            val d = try {
+                session.details(start.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            item = d.item
+            actions.bind(d.item)
+            if (start.kind != MediaItem.Kind.SERIES) {
+                actions.next = null
+                return@launch
+            }
+            actions.next = try {
+                session.nextEpisode(start.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The episode the page had is still the best guess; the next refresh asks again
+                actions.next
             }
         }
     }
