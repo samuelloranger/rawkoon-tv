@@ -155,11 +155,15 @@ abstract class Screen(val activity: MainActivity) {
         Toast.makeText(context, if (header == null) text else "$header\n$text", Toast.LENGTH_LONG).show()
     }
 
-    /** Search: the home's own rail entry, on top of home, unless the page above home is search already. */
+    /** Search: the page already open keeps its query and takes the field again, else search opens over home. */
     private fun goToSearch() {
         val jellyfin = remoteSession ?: return
+        val top = activity.topScreen()
+        if (top is SearchScreen) {
+            top.focusDefault()
+            return
+        }
         activity.popTo { it is HomeScreen }
-        if (activity.topScreen() is SearchScreen) return
         activity.push(SearchScreen(activity, jellyfin))
     }
 

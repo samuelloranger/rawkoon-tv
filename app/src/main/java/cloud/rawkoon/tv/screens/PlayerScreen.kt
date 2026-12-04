@@ -445,6 +445,8 @@ class PlayerScreen(
     /** Reports the stop of what plays at [stopAtMs] and starts [target] in its place. */
     private fun switchTo(target: MediaItem, stopAtMs: Long) {
         episodePanel.close()
+        chapterPanel.close()
+        menus.close()
         reporter.stop(stopAtMs)
         player.exo.pause()
         scrub.reset()

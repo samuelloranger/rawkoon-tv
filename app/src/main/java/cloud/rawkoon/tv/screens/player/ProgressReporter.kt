@@ -30,6 +30,9 @@ class ProgressReporter(
     var started = false
         private set
 
+    /** True while a progress report is on its way: a burst of seeks posts one, not one per key. */
+    private var reporting = false
+
     private val timer = object : Runnable {
         override fun run() {
             progress()
@@ -58,11 +61,19 @@ class ProgressReporter(
 
     fun progress() {
         val s = stream ?: return
-        if (!started) return
+        if (!started || reporting) return
+        reporting = true
         // A remote pause and the tick can race: the position and pause state are read together here
         val position = exo.currentPosition
         val paused = !exo.playWhenReady
-        scope.launch { service.reportProgress(s, position, paused) }
+        scope.launch {
+            try {
+                service.reportProgress(s, position, paused)
+            } finally {
+                // A later tick or command reports again with the state it sees then
+                reporting = false
+            }
+        }
     }
 
     /**

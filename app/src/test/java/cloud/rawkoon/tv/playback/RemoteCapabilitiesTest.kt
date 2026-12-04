@@ -15,7 +15,7 @@ class RemoteCapabilitiesTest {
     }
 
     @Test
-    fun `the advertised commands are exactly the ones the app handles`() {
+    fun `the advertised general commands are exactly the ones the app handles`() {
         assertEquals(
             setOf(
                 GeneralCommandType.TOGGLE_OSD,

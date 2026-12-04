@@ -160,9 +160,9 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
 
     /** Start, progress and stop go out one at a time, in the order they were made, so a late progress can't land after the stop. */
     suspend fun reportStart(stream: Stream, positionMs: Long, paused: Boolean) {
-        // The session's capabilities first: another app may offer to control this TV only once it says it can
-        reportCapabilities(force = true)
         reported("start") {
+            // Inside the reports' lock: a progress tick must not overtake the start it belongs after
+            reportCapabilities(force = true)
             api.sessionApi.reportPlaybackStart(
                 PlaybackStartInfo(
                     canSeek = true,
@@ -184,9 +184,9 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
 
     /**
      * Tells Jellyfin this TV can be controlled by another app (pause, seek, volume, "Play on") and
-     * which commands it implements. The server keeps it by device, so this is asked again on every
-     * playback start and skipped while the same session already posted it here; [force] asks even
-     * then. A failed post is not remembered and is not an error: this app never depends on it.
+     * which commands it implements. Home posts it once per session; a playback start forces one, so
+     * a server that restarted while the app stayed open learns it again. A failed post is not
+     * remembered and is not an error: this app never depends on it.
      */
     suspend fun reportCapabilities(force: Boolean = false) {
         val key = capabilityKey()
@@ -338,6 +338,7 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
                 seriesId = JellyfinSession.parseId(seriesId),
                 userId = session.userId,
                 seasonId = seasonId?.let(JellyfinSession::parseId),
+                isMissing = false,
                 enableImages = false,
                 enableUserData = false,
                 limit = EPISODE_SCAN_LIMIT,
@@ -392,7 +393,8 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         const val TICKS_PER_MS = 10_000L
         private const val TAG = "PlaybackService"
 
-        /** How many episodes one request may scan when looking for the one before another. */
+        // shortcut: "previous episode" scans at most 500 episodes of a season; a longer show needs
+        // the server's own previous-item query, which the episodes endpoint doesn't expose
         private const val EPISODE_SCAN_LIMIT = 500
 
         /**
