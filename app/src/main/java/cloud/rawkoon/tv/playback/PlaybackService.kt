@@ -190,15 +190,15 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
         )
     }
 
-    /** Reports the stop, and ends the server's transcode so it doesn't keep encoding for nobody. */
-    suspend fun reportStop(stream: Stream, positionMs: Long) = reported("stop") {
+    /** Reports the stop, and ends the server's transcode so it doesn't keep encoding for nobody. [failed] marks a stop the player gave up on. */
+    suspend fun reportStop(stream: Stream, positionMs: Long, failed: Boolean = false) = reported("stop") {
         api.sessionApi.reportPlaybackStopped(
             PlaybackStopInfo(
                 itemId = JellyfinSession.parseId(stream.itemId),
                 mediaSourceId = stream.mediaSourceId,
                 playSessionId = stream.playSessionId,
                 positionTicks = positionMs * TICKS_PER_MS,
-                failed = false,
+                failed = failed,
             ),
         )
         if (stream.method != PlayMethod.DIRECT_PLAY && stream.playSessionId != null) {

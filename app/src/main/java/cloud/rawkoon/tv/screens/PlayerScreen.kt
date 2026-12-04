@@ -279,6 +279,8 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
 
     private fun fail(reason: String) {
         chrome.showSpinner(false)
+        // A stop the server sees as a failure, rather than someone leaving mid-film
+        reporter.stop(player.exo.currentPosition, failed = true)
         Toast.makeText(context, string(R.string.playback_error, reason), Toast.LENGTH_LONG).show()
         close()
     }
