@@ -45,6 +45,27 @@ fun advanceStopPosition(positionMs: Long, durationMs: Long, auto: Boolean, upNex
     return if ((auto || upNextShown || inCredits) && durationMs > 0) durationMs else positionMs
 }
 
+/**
+ * Where a skip of [deltaMs] lands from [positionMs]: never before the start, and never past the
+ * end when [durationMs] is known. ExoPlayer has no duration for live media and until it has read
+ * the index (C.TIME_UNSET, a negative number), so clamping against it would pin every skip to 0.
+ */
+fun seekTarget(positionMs: Long, deltaMs: Long, durationMs: Long): Long {
+    val target = (positionMs + deltaMs).coerceAtLeast(0)
+    return if (durationMs > 0) target.coerceAtMost(durationMs) else target
+}
+
+/**
+ * Where to report the stop when an item ends: its duration, which the server needs to mark it
+ * played, else the playhead (never 0 just because neither the player nor the stream knew the
+ * length). [streamDurationMs] is Jellyfin's own runtime for the source.
+ */
+fun endStopPosition(durationMs: Long, positionMs: Long, streamDurationMs: Long?): Long = when {
+    durationMs > 0 -> durationMs
+    streamDurationMs != null && streamDurationMs > 0 -> streamDurationMs
+    else -> positionMs.coerceAtLeast(0)
+}
+
 /** How the up-next button shows: counting down to the next episode, or waiting for OK. */
 data class UpNextPlan(
     /** Seconds until the next episode starts by itself, or null to wait for OK. */

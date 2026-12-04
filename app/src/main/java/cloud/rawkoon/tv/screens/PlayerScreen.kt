@@ -40,7 +40,9 @@ import cloud.rawkoon.tv.screens.player.TrackMenus
 import cloud.rawkoon.tv.screens.player.MAX_NETWORK_RETRIES
 import cloud.rawkoon.tv.screens.player.NETWORK_RETRY_DELAY_MS
 import cloud.rawkoon.tv.screens.player.advanceStopPosition
+import cloud.rawkoon.tv.screens.player.endStopPosition
 import cloud.rawkoon.tv.screens.player.isNetworkError
+import cloud.rawkoon.tv.screens.player.seekTarget
 import cloud.rawkoon.tv.screens.player.togglePlayback
 import cloud.rawkoon.tv.screens.player.isEpisode
 import cloud.rawkoon.tv.ui.Fonts
@@ -342,8 +344,8 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
 
     private fun ended() {
         episodePanel.close()
-        if (reporter.stream == null) return close()
-        reporter.stop(player.exo.duration.coerceAtLeast(0))
+        val s = reporter.stream ?: return close()
+        reporter.stop(endStopPosition(player.exo.duration, player.exo.currentPosition, s.durationMs))
         if (next == null) return close()
         // The credits may already have brought the button up, and its countdown is under way
         if (!skipper.upNextShown) skipper.showUpNext()
@@ -396,7 +398,7 @@ class PlayerScreen(activity: MainActivity, private val session: JellyfinSession,
 
     private fun seekBy(deltaMs: Long) {
         val exo = player.exo
-        exo.seekTo((exo.currentPosition + deltaMs).coerceIn(0, exo.duration.coerceAtLeast(0)))
+        exo.seekTo(seekTarget(exo.currentPosition, deltaMs, durationMs()))
         updateProgress()
         chrome.scheduleHide()
     }

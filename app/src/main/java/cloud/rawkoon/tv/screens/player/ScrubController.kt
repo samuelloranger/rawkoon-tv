@@ -57,7 +57,7 @@ class ScrubController(
     /** Moves the scrub target; the longer the key is held, the bigger the steps. */
     fun scrub(direction: Int, repeat: Int) {
         val from = seekBar.scrubMs ?: exo.currentPosition
-        val to = (from + direction * stepFor(repeat)).coerceIn(0, seekBar.durationMs.coerceAtLeast(0))
+        val to = seekTarget(from, direction * stepFor(repeat), seekBar.durationMs)
         seekBar.scrubMs = to
         refresh()
         showThumb(to)
