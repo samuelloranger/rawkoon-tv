@@ -1,12 +1,18 @@
 package cloud.rawkoon.tv.screens
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.Toast
+import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
+import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.Trailer
 import cloud.rawkoon.tv.ui.CircleButton
 import cloud.rawkoon.tv.ui.EntryRow
 import cloud.rawkoon.tv.ui.Icon
@@ -43,6 +49,7 @@ class ActionBar(private val screen: RailScreen) {
     }.noClip()
     private val watched = CircleButton(context, Icon.CHECK, context.getString(R.string.watched))
     private val favorite = CircleButton(context, Icon.HEART, context.getString(R.string.favorite))
+    private val trailer = CircleButton(context, Icon.FILM, context.getString(R.string.title_trailer)).apply { visibility = View.GONE }
     private val watchlist = CircleButton(context, Icon.PLUS, context.getString(R.string.rk_watchlist_add)).apply { visibility = View.GONE }
 
     /** The card menu's other actions (start over, artwork, the show); hidden when the bar's buttons cover them all. */
@@ -51,6 +58,9 @@ class ActionBar(private val screen: RailScreen) {
 
     /** The "My list" button was pressed; the page owns the Rawkoon call. */
     var onWatchlist: () -> Unit = {}
+
+    /** The trailer button was pressed; the page plays the trailer it read. */
+    var onTrailer: () -> Unit = {}
 
     /** For a show: the episode the play button resumes or starts. */
     var next: MediaItem? = null
@@ -63,11 +73,13 @@ class ActionBar(private val screen: RailScreen) {
 
     init {
         view.addView(primary)
+        view.addView(trailer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
         view.addView(watched, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
         view.addView(favorite, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         view.addView(watchlist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         view.addView(more, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         primary.setOnClickListener { play() }
+        trailer.setOnClickListener { onTrailer() }
         watched.setOnClickListener { toggle(watched = true) }
         favorite.setOnClickListener { toggle(watched = false) }
         watchlist.setOnClickListener { onWatchlist() }
@@ -109,6 +121,12 @@ class ActionBar(private val screen: RailScreen) {
         watchlist.visibility = if (inList == null) View.GONE else View.VISIBLE
         watchlist.setOn(inList == true)
         watchlist.contentDescription = context.getString(if (inList == true) R.string.rk_watchlist_in else R.string.rk_watchlist_add)
+    }
+
+    /** Shows the trailer button only for a title the server has one for. */
+    fun showTrailer(has: Boolean) {
+        if (!has && trailer.hasFocus()) primary.requestFocus()
+        trailer.visibility = if (has) View.VISIBLE else View.GONE
     }
 
     /** Plays the item, or for a show the episode it is at. */
@@ -169,5 +187,22 @@ class ActionBar(private val screen: RailScreen) {
             CardAction.PLAY, CardAction.RESUME, CardAction.MARK_WATCHED, CardAction.MARK_UNWATCHED,
             CardAction.ADD_FAVORITE, CardAction.REMOVE_FAVORITE, CardAction.ADD_TO_LIST, CardAction.REMOVE_FROM_LIST,
         )
+    }
+}
+
+/**
+ * Plays or opens [trailer]: a local file in the app's player, a remote URL in whatever app takes
+ * it. An Android TV usually has no browser, so the missing app gets a message rather than a crash.
+ */
+internal fun openTrailer(activity: MainActivity, session: JellyfinSession, trailer: Trailer) {
+    trailer.local?.let {
+        activity.push(PlayerScreen(activity, session, it))
+        return
+    }
+    val url = trailer.url ?: return
+    try {
+        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(activity, R.string.title_trailer_no_app, Toast.LENGTH_SHORT).show()
     }
 }

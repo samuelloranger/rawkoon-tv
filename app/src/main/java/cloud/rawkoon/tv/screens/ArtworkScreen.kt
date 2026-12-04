@@ -33,12 +33,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.model.api.ImageType
 
 /**
- * Picks [item]'s poster or background. A movie or show in Rawkoon's library gets Rawkoon's choices
- * and is saved through Rawkoon, which sets it in Jellyfin too, so Rawkoon's apps show it as well;
- * anything else gets what Jellyfin's image providers offer. The current
- * image comes first; choosing another has the server download it and keep it, then [onPicked]
- * gets the item with its new image URLs and the page goes back. Back waits while it saves, for
- * [SAVE_TIMEOUT_MS] at most.
+ * Picks [item]'s poster, background or logo. A movie or show in Rawkoon's library gets Rawkoon's
+ * choices and is saved through Rawkoon, which sets it in Jellyfin too, so Rawkoon's apps show it as
+ * well; anything else, and every logo (Rawkoon has none), gets what Jellyfin's image providers
+ * offer. The current image comes first; choosing another has the server download it and keep it,
+ * then [onPicked] gets the item with its new image URLs and the page goes back. Back waits while it
+ * saves, for [SAVE_TIMEOUT_MS] at most.
  */
 class ArtworkScreen(
     activity: MainActivity,
@@ -49,11 +49,16 @@ class ArtworkScreen(
 ) : Screen(activity) {
     override val view = FrameLayout(context)
     private val poster = type == ImageType.PRIMARY
+    private val logo = type == ImageType.LOGO
     private val status = label(context, 15f, Tokens.textMuted, Fonts.medium(context))
     private val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }.noClip()
     private val tiles = mutableListOf<ArtTile>()
     private var saving = false
-    private val kind = if (poster) "poster" else "backdrop"
+    private val kind = when {
+        poster -> "poster"
+        logo -> "logo"
+        else -> "backdrop"
+    }
 
     /** Rawkoon and the title's id there, when the choices came from Rawkoon: a pick is then saved through it. */
     private var rawkoon: Pair<RawkoonDiscover, Int>? = null
@@ -62,7 +67,13 @@ class ArtworkScreen(
         view.setBackgroundColor(Tokens.background)
         val header = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
         header.addView(label(context, 28f, Tokens.textPrimary, Fonts.title(context)).apply {
-            text = string(if (poster) R.string.art_title_poster else R.string.art_title_background)
+            text = string(
+                when {
+                    poster -> R.string.art_title_poster
+                    logo -> R.string.title_art_title_logo
+                    else -> R.string.art_title_background
+                },
+            )
         })
         header.addView(label(context, 15f, Tokens.textSoft, Fonts.medium(context)).apply {
             text = listOfNotNull(item.seriesName, item.title).distinct().joinToString(" · ")
@@ -87,23 +98,52 @@ class ArtworkScreen(
 
     private fun load() {
         status.text = string(R.string.art_loading)
-        val current = if (poster) item.posterUrl else item.backdropUrl
+        val current = when {
+            poster -> item.posterUrl
+            logo -> item.logoUrl
+            else -> item.backdropUrl
+        }
+        // A logo is drawn whole in a wide frame: cropping it would cut the wordmark
+        val artW = when {
+            poster -> Tokens.POSTER_W
+            logo -> LOGO_W
+            else -> Tokens.LAND_W
+        }
+        val artH = when {
+            poster -> Tokens.POSTER_H
+            logo -> LOGO_H
+            else -> Tokens.LAND_H
+        }
+        val perRow = when {
+            poster -> POSTERS_PER_ROW
+            logo -> LOGOS_PER_ROW
+            else -> BACKDROPS_PER_ROW
+        }
+        val radius = context.dpf(if (logo) 0f else Tokens.CARD_RADIUS)
         launchLoading(onError = { status.text = string(R.string.art_error) }) {
-            // Rawkoon's choices when it has the title; Jellyfin's when it doesn't, offers none, or is slow
-            val fromRawkoon = withTimeoutOrNull(RAWKOON_TIMEOUT_MS) {
+            // Rawkoon's choices when it has the title; Jellyfin's when it doesn't, offers none, or is slow.
+            // It has no logos, so a logo always comes from Jellyfin's providers.
+            val fromRawkoon = if (logo) null else withTimeoutOrNull(RAWKOON_TIMEOUT_MS) {
                 findInRawkoon()?.let { found -> rawkoonArt(found)?.let { found to it } }
             }
             rawkoon = fromRawkoon?.first
             val offered = fromRawkoon?.second ?: session.remoteArt(item.id, type)
-            status.text = if (offered.isEmpty()) string(R.string.art_none) else string(R.string.art_hint)
-            val all = listOfNotNull(current?.let { null to it }) + offered.map { it to it.previewUrl(if (poster) "w342" else "w780") }
-            all.chunked(if (poster) POSTERS_PER_ROW else BACKDROPS_PER_ROW).forEach { chunk ->
+            status.text = when {
+                offered.isNotEmpty() -> string(if (logo) R.string.title_art_hint_logo else R.string.art_hint)
+                else -> string(R.string.art_none)
+            }
+            val all = listOfNotNull(current?.let { null to it }) + offered.map { it to it.previewUrl(if (poster) "w342" else if (logo) "w500" else "w780") }
+            all.chunked(perRow).forEach { chunk ->
                 val row = LinearLayout(context).apply { orientation = LinearLayout.HORIZONTAL }.noClip()
                 chunk.forEach { (art, preview) ->
                     // The current image has no RemoteArt: it is what the server shows now, sized like a card
-                    val src = if (art == null) "$preview&fillWidth=${context.dp(if (poster) Tokens.POSTER_W else Tokens.LAND_W)}" else preview
+                    val src = if (art != null) preview else when {
+                        poster -> "$preview&fillWidth=${context.dp(Tokens.POSTER_W)}"
+                        logo -> "$preview&maxWidth=${context.dp(LOGO_W)}"
+                        else -> "$preview&fillWidth=${context.dp(Tokens.LAND_W)}"
+                    }
                     val caption = if (art == null) string(R.string.art_current) to null else (art.provider ?: "") to art.details()
-                    val tile = ArtTile(context, app.images, src, poster, caption) { alive }
+                    val tile = ArtTile(context, app.images, src, context.dp(artW), context.dp(artH), radius, contain = logo, caption) { alive }
                     tile.setOnClickListener { if (art == null) activity.pop() else pick(art) }
                     tiles += tile
                     // The tile's own size, which leaves room for its caption under the art
@@ -186,12 +226,20 @@ class ArtworkScreen(
     /** Leaving while the server saves would drop the card's update: Back waits for it. */
     override fun onBack(): Boolean = saving
 
-    /** One image to choose: the art in a card's frame, its provider and size under it. */
+    /** One image to choose: the art in a card's frame, its provider and size under it. [contain] draws a logo whole in its frame. */
     @SuppressLint("ViewConstructor")
-    private class ArtTile(context: Context, images: Images, url: String, poster: Boolean, caption: Pair<String, String?>, isCurrent: () -> Boolean) : Focusable(context) {
-        private val artW = context.dp(if (poster) Tokens.POSTER_W else Tokens.LAND_W)
-        private val artH = context.dp(if (poster) Tokens.POSTER_H else Tokens.LAND_H)
-        private val frame = PosterFrame(context, artW, artH, context.dpf(Tokens.CARD_RADIUS))
+    private class ArtTile(
+        context: Context,
+        images: Images,
+        url: String,
+        artW: Int,
+        artH: Int,
+        radius: Float,
+        contain: Boolean,
+        caption: Pair<String, String?>,
+        isCurrent: () -> Boolean,
+    ) : Focusable(context) {
+        private val frame = PosterFrame(context, artW, artH, radius)
         override val motion = FocusMotion(frame, frame.ring, raise = false)
 
         init {
@@ -202,7 +250,7 @@ class ArtworkScreen(
             addView(CaptionColumn(context, caption.first, caption.second), LayoutParams(artW, captionH, Gravity.BOTTOM).apply { leftMargin = context.dp(Tokens.RING_INSET) })
             listenForFocus()
             var waited = false
-            images.load(url, artW, artH, context.dpf(Tokens.CARD_RADIUS), isCurrent = isCurrent) { frame.art.show(it, fading = waited) }
+            images.load(url, artW, artH, radius, contain = contain, isCurrent = isCurrent) { frame.art.show(it, fading = waited) }
             waited = true
         }
     }
@@ -213,6 +261,11 @@ class ArtworkScreen(
         const val GAP = 10
         const val POSTERS_PER_ROW = 7
         const val BACKDROPS_PER_ROW = 4
+        const val LOGOS_PER_ROW = 4
+
+        /** A logo's box: wide and short, as wordmarks are. */
+        const val LOGO_W = 210
+        const val LOGO_H = 80
         const val SAVE_TIMEOUT_MS = 30_000L
 
         /** How long the Rawkoon lookup may hold the page before Jellyfin's choices are shown instead. */

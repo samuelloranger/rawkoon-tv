@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- La page d\'un titre : son action de bande-annonce et son choix de logo. -->
+    <string name="title_trailer">Bande-annonce</string>
+    <string name="title_trailer_no_app">Aucune app ne peut ouvrir la bande-annonce.</string>
+    <string name="title_change_logo">Changer le logo</string>
+    <string name="title_art_title_logo">Logo</string>
+    <string name="title_art_hint_logo">Choisis un logo : le serveur le garde et toutes les apps l\'affichent.</string>
+</resources>
