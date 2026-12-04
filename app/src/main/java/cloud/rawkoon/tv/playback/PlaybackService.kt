@@ -6,6 +6,7 @@ import cloud.rawkoon.tv.data.Prefs
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.jellyfin.MediaInfo
+import cloud.rawkoon.tv.jellyfin.ServerVersionGate
 import cloud.rawkoon.tv.playback.profile.createDeviceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -263,32 +264,47 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
 
     /**
      * The device profile is built once per combination of the settings it depends on and app run:
-     * probing the decoders takes a moment. Changing any of them builds another on the next play. A
-     * profile built without knowing the server's version is used but not kept, so the next call
-     * asks again.
+     * probing the decoders takes a moment. Changing any of them builds another on the next play.
+     *
+     * A profile built without the server's version (the call failed) is kept under its own key,
+     * and stands in until a version reads: the version is asked again on the next play, and a
+     * profile built from it replaces the fallback. Asking the version each time costs one request;
+     * rebuilding the profile each time costs the decoder probing as well.
      */
     private suspend fun profile(quality: ProfileSettings): DeviceProfile = profileLock.withLock {
-        cachedProfiles[quality] ?: run {
-            val version = attempt("server version") { ServerVersion.fromString(api.systemApi.getPublicSystemInfo().content.version.orEmpty()) }
-            val built = withContext(Dispatchers.Default) {
-                createDeviceProfile(
-                    context.applicationContext, version ?: FALLBACK_VERSION, quality.maxBitrate, quality.maxHeight,
-                    isAC3Enabled = quality.ac3Passthrough, downMixAudio = quality.downmixStereo, pgsDirectPlay = quality.pgsDirectPlay, assDirectPlay = quality.assDirectPlay,
-                    hdr10 = quality.hdr10, hdr10Plus = quality.hdr10Plus, dolbyVision = quality.dolbyVision,
-                )
-            }
-            if (version != null) cachedProfiles[quality] = built
-            built
+        val real = ProfileKey(quality, fallback = false)
+        cachedProfiles[real]?.let { return@withLock it }
+        val fallback = ProfileKey(quality, fallback = true)
+        val cachedFallback = cachedProfiles[fallback]
+        val version = attempt("server version") { ServerVersion.fromString(api.systemApi.getPublicSystemInfo().content.version.orEmpty()) }
+        if (version == null && cachedFallback != null) return@withLock cachedFallback
+        val built = withContext(Dispatchers.Default) {
+            createDeviceProfile(
+                context.applicationContext, version ?: FALLBACK_VERSION, quality.maxBitrate, quality.maxHeight,
+                isAC3Enabled = quality.ac3Passthrough, downMixAudio = quality.downmixStereo, pgsDirectPlay = quality.pgsDirectPlay, assDirectPlay = quality.assDirectPlay,
+                hdr10 = quality.hdr10, hdr10Plus = quality.hdr10Plus, dolbyVision = quality.dolbyVision,
+            )
         }
+        cachedProfiles[if (version == null) fallback else real] = built
+        built
     }
+
+    /** One cached profile: the settings it was built for, and whether the server's version was unreadable when it was. */
+    private data class ProfileKey(val quality: ProfileSettings, val fallback: Boolean)
 
     companion object {
         const val TICKS_PER_MS = 10_000L
         private const val TAG = "PlaybackService"
-        private val FALLBACK_VERSION = ServerVersion(10, 11, 0)
+
+        /**
+         * The version the profile assumes when the server's can't be read: the oldest one this app
+         * supports, so the profile asks for nothing a supported server can't do. It only decides
+         * whether the profile is built for a 10.11-era server, which every supported one is.
+         */
+        private val FALLBACK_VERSION = ServerVersionGate.MINIMUM
         private val reportLock = Mutex()
         private val profileLock = Mutex()
-        private val cachedProfiles = mutableMapOf<ProfileSettings, DeviceProfile>()
+        private val cachedProfiles = mutableMapOf<ProfileKey, DeviceProfile>()
     }
 }
 
