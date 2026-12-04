@@ -65,6 +65,8 @@ object JellyfinSdk {
 class JellyfinSession(context: Context, val profile: Profile) {
     val api: ApiClient = JellyfinSdk.get(context).createApi(profile.jellyfinUrl, profile.jellyfinToken)
     val images = ImageUrls(profile.jellyfinUrl)
+
+    /** The account's server-side id; throws [InvalidJellyfinIdException] when the stored profile is damaged. */
     val userId: UUID = parseId(profile.jellyfinUserId)
     private val strings = context.applicationContext
 
@@ -306,13 +308,26 @@ class JellyfinSession(context: Context, val profile: Profile) {
 
         private val FIELDS = listOf(ItemFields.OVERVIEW, ItemFields.PRIMARY_IMAGE_ASPECT_RATIO, ItemFields.PROVIDER_IDS)
 
-        /** Jellyfin ids come with or without dashes. */
+        /**
+         * Jellyfin ids come with or without dashes. Throws [InvalidJellyfinIdException] for anything
+         * else: a damaged stored profile id would otherwise be cut to 8 characters and crash in
+         * [UUID.fromString], taking that profile's launch with it.
+         */
         fun parseId(id: String): UUID {
             val hex = id.replace("-", "")
+            if (hex.length != 32 || hex.any { it !in HEX }) throw InvalidJellyfinIdException(id)
             return UUID.fromString("${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}")
         }
+
+        private const val HEX = "0123456789abcdefABCDEF"
     }
 }
 
 /** True when the server answered 401: the session ended, so retrying can't help. */
 fun Exception.isSessionEnded() = this is InvalidStatusException && status == 401
+
+/**
+ * An id that isn't a UUID. [value] is what was stored or answered with: for a profile's own user id
+ * it means the profile is damaged and has to sign in again, since no retry can make it valid.
+ */
+class InvalidJellyfinIdException(val value: String) : Exception("Not a Jellyfin id: $value")
