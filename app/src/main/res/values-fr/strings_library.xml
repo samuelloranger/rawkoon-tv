@@ -13,6 +13,12 @@
     <string name="library_filter_all">Tout</string>
     <string name="library_filter_unwatched">Non vus seulement</string>
     <string name="library_filter_favorites">Favoris seulement</string>
+    <string name="library_filter_button_browse">Filtre : %1$s · %2$s</string>
+    <string name="library_filter_genre">Genre : %1$s</string>
+    <string name="library_filter_studio">Studio : %1$s</string>
+    <string name="library_filter_year">Année : %1$s</string>
+    <string name="library_filter_any">Tous</string>
+    <string name="library_filter_clear_browse">Effacer genre, studio et année</string>
     <plurals name="library_count">
         <item quantity="one">%d titre</item>
         <item quantity="many">%d titres</item>

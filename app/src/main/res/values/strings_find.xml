@@ -4,7 +4,8 @@
     <string name="find_row_shows">Shows</string>
     <string name="find_row_episodes">Episodes</string>
     <string name="find_row_collections">Collections</string>
-    <string name="search_field_hint">Search titles</string>
+    <string name="find_row_people">People</string>
+    <string name="search_field_hint">Search titles or people</string>
     <string name="search_hint">Type at least 2 letters to search.</string>
     <string name="search_empty">No results for “%1$s”</string>
     <string name="search_error">Couldn\'t search right now.</string>

@@ -9,13 +9,17 @@ import android.widget.LinearLayout
 import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.data.Prefs
+import cloud.rawkoon.tv.jellyfin.BrowseFilters
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.LibraryFilter
 import cloud.rawkoon.tv.jellyfin.LibraryQuery
 import cloud.rawkoon.tv.jellyfin.LibrarySort
 import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.jellyfin.PagedItems
+import cloud.rawkoon.tv.jellyfin.browseFilters
+import cloud.rawkoon.tv.jellyfin.browseKey
 import cloud.rawkoon.tv.jellyfin.isSessionEnded
+import cloud.rawkoon.tv.jellyfin.savedBrowse
 import cloud.rawkoon.tv.jellyfin.savedSort
 import cloud.rawkoon.tv.jellyfin.sortKey
 import cloud.rawkoon.tv.live.LiveKind
@@ -38,6 +42,7 @@ import cloud.rawkoon.tv.ui.isWithin
 import cloud.rawkoon.tv.ui.label
 import cloud.rawkoon.tv.ui.noClip
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jellyfin.sdk.model.api.BaseItemKind
@@ -80,6 +85,10 @@ class LibraryScreen(
         gravity = Gravity.CENTER_VERTICAL
     }.noClip()
     private var dialog: ChoiceDialog? = null
+
+    /** The genres, studios and years the filter offers, read once and kept for this visit. */
+    private var browseLists: BrowseFilters? = null
+    private var browseJob: Job? = null
     private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
     private var focusWhenLoaded = false
     private var backdropUrl: String? = null
@@ -110,7 +119,8 @@ class LibraryScreen(
             count.text = context.resources.getQuantityString(R.plurals.library_count, total, total)
             if (isFullyShown) count.riseIn(rise = 4f, duration = Tokens.HEADER_IN_MS)
             if (total == 0) {
-                showMessage(string(if (loader.query.filter == LibraryFilter.ALL) R.string.library_empty else R.string.library_empty_filtered), retry = true)
+                val filtered = loader.query.filter != LibraryFilter.ALL || loader.query.hasBrowse
+                showMessage(string(if (filtered) R.string.library_empty_filtered else R.string.library_empty), retry = true)
                 return
             }
             if (jumpIndex != null) grid.jumpTo(jumpIndex.coerceAtMost(total - 1))
@@ -143,6 +153,9 @@ class LibraryScreen(
 
     private val loader: LibraryLoader = LibraryLoader(scope, session, paged, types, parentId, host).also { loader ->
         savedSort(Prefs.librarySort(context, sortServer, sortPage))?.let { loader.query = it }
+        savedBrowse(Prefs.libraryFilter(context, sortServer, sortPage))?.let { saved ->
+            loader.query = loader.query.copy(genre = saved.genre, studio = saved.studio, year = saved.year)
+        }
     }
 
     init {
@@ -217,12 +230,48 @@ class LibraryScreen(
 
     private fun paintButtons() {
         sortButton.label.text = string(R.string.library_sort_button, string(sortLabel(loader.query.sort)))
-        filterButton.label.text = string(R.string.library_filter_button, string(filterLabel(loader.query.filter)))
+        filterButton.label.text = filterButtonText()
+    }
+
+    /** "Filter: All", or "Filter: All · Drama · 2020" once a genre, studio or year narrows the grid. */
+    private fun filterButtonText(): String {
+        val base = string(filterLabel(loader.query.filter))
+        val browse = listOfNotNull(loader.query.genre, loader.query.studio?.name, loader.query.year?.toString())
+            .joinToString(" · ")
+            .take(BROWSE_LABEL_MAX)
+        return if (browse.isEmpty()) string(R.string.library_filter_button, base)
+        else string(R.string.library_filter_button_browse, base, browse)
     }
 
     private fun showSortChoices() = present(sortDialog(context, loader.query, ::apply))
 
-    private fun showFilterChoices() = present(filterDialog(context, loader.query, ::apply))
+    private fun showFilterChoices() = present(
+        filterDialog(
+            context,
+            loader.query,
+            openGenres = { withBrowse { lists -> present(genreDialog(context, loader.query.genre, lists.genres) { apply(loader.query.copy(genre = it)) }) } },
+            openStudios = { withBrowse { lists -> present(studioDialog(context, loader.query.studio, lists.studios) { apply(loader.query.copy(studio = it)) }) } },
+            openYears = { withBrowse { lists -> present(yearDialog(context, loader.query.year, lists.years) { apply(loader.query.copy(year = it)) }) } },
+            apply = ::apply,
+        ),
+    )
+
+    /** Runs [show] with the library's browse lists, reading them once: the filter's sub-menus share them. */
+    private fun withBrowse(show: (BrowseFilters) -> Unit) {
+        browseLists?.let { show(it); return }
+        browseJob?.cancel()
+        browseJob = scope.launch {
+            try {
+                val lists = session.browseFilters(parentId)
+                browseLists = lists
+                show(lists)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toastPageError()
+            }
+        }
+    }
 
     private fun present(choices: ChoiceDialog) {
         dialog = choices
@@ -247,6 +296,8 @@ class LibraryScreen(
                 }
             }
         }
+        val browse = next.browseKey()
+        if (browse != loader.query.browseKey()) Prefs.setLibraryFilter(context, sortServer, sortPage, browse)
         loader.query = next
         paintButtons()
         loader.reload()
@@ -378,6 +429,9 @@ class LibraryScreen(
         const val TITLE_GAP = 18
         const val BUTTON_GAP = 4
         const val COUNT_GAP = 14
+
+        /** How much of the genre/studio/year list the filter button shows before it cuts off. */
+        const val BROWSE_LABEL_MAX = 28
         const val LETTERS_W = 18
         const val LETTERS_TOP = 92
         const val LETTERS_BOTTOM = 26

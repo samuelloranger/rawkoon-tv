@@ -93,4 +93,33 @@ class LibraryQueriesTest {
         // Year's natural direction is oldest first, as a collection reads in release order
         assertFalse(year.descending)
     }
+
+    @Test
+    fun `a genre, studio and year narrow the request`() {
+        val studio = StudioRef(UUID.randomUUID().toString(), "A24")
+        val query = LibraryQuery(genre = "Drama", studio = studio, year = 2024)
+        val request = libraryRequest(user, listOf(BaseItemKind.MOVIE), null, query, 0, 100)
+        assertEquals(listOf("Drama"), request.genres)
+        assertEquals(listOf(UUID.fromString(studio.id)), request.studioIds)
+        assertEquals(listOf(2024), request.years)
+    }
+
+    @Test
+    fun `a browse filter survives its saved form, separators and all`() {
+        val studio = StudioRef(UUID.randomUUID().toString(), "Studio | One & Two")
+        val query = LibraryQuery(genre = "Sci-Fi & Fantasy", studio = studio, year = 1999)
+        val saved = savedBrowse(query.browseKey())
+        assertEquals("Sci-Fi & Fantasy", saved?.genre)
+        assertEquals(studio, saved?.studio)
+        assertEquals(1999, saved?.year)
+    }
+
+    @Test
+    fun `no browse filter saves nothing and unreadable values read as none`() {
+        assertNull(LibraryQuery().browseKey())
+        assertNull(savedBrowse(null))
+        assertNull(savedBrowse(""))
+        assertNull(savedBrowse("genre=&studio=&year=x"))
+        assertNull(savedBrowse("studio=not-a-uuid"))
+    }
 }

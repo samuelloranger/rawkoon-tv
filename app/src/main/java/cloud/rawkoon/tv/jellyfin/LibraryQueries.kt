@@ -1,14 +1,24 @@
 package cloud.rawkoon.tv.jellyfin
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import org.jellyfin.sdk.api.client.extensions.genreApi
 import org.jellyfin.sdk.api.client.extensions.libraryApi
+import org.jellyfin.sdk.api.client.extensions.studioApi
+import org.jellyfin.sdk.api.client.extensions.yearApi
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.ItemFilter
 import org.jellyfin.sdk.model.api.ItemSortBy
 import org.jellyfin.sdk.model.api.SortOrder
+import org.jellyfin.sdk.model.api.request.GetGenresRequest
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
+import org.jellyfin.sdk.model.api.request.GetStudiosRequest
+import org.jellyfin.sdk.model.api.request.GetYearsRequest
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.util.UUID
 
 /** How the library grids can be ordered; [newestFirst] is the direction that reads naturally for it. */
@@ -27,9 +37,26 @@ enum class LibraryFilter(val filters: List<ItemFilter>?) {
     FAVORITES(listOf(ItemFilter.IS_FAVORITE)),
 }
 
-/** What a library grid shows: the order (newest or A first unless [reverse]) and the filter. */
-data class LibraryQuery(val sort: LibrarySort = LibrarySort.ADDED, val reverse: Boolean = false, val filter: LibraryFilter = LibraryFilter.ALL) {
+/** A studio as the filter offers it: its id for the request, its name for the button. */
+data class StudioRef(val id: String, val name: String)
+
+/**
+ * What a library grid shows: the order (newest or A first unless [reverse]), the filter, and an
+ * optional genre, studio or year. The three browse values combine, so a page can show one studio's
+ * films from one decade.
+ */
+data class LibraryQuery(
+    val sort: LibrarySort = LibrarySort.ADDED,
+    val reverse: Boolean = false,
+    val filter: LibraryFilter = LibraryFilter.ALL,
+    val genre: String? = null,
+    val studio: StudioRef? = null,
+    val year: Int? = null,
+) {
     val descending: Boolean get() = sort.newestFirst != reverse
+
+    /** Whether a genre, studio or year narrows the grid. */
+    val hasBrowse: Boolean get() = genre != null || studio != null || year != null
 
     /** One direction per sort key: only the main key flips, ties on the title always read A to Z. */
     val sortOrder: List<SortOrder>
@@ -48,6 +75,36 @@ fun savedSort(raw: String?): LibraryQuery? {
     val sort = LibrarySort.entries.firstOrNull { it.name == raw.substringBefore(':') } ?: return null
     return LibraryQuery(sort = sort, reverse = raw.endsWith(":reverse"))
 }
+
+/** How a browse filter is saved: "genre=Drama&studio=<id>|<name>&year=2020"; null when none is set. */
+fun LibraryQuery.browseKey(): String? {
+    if (!hasBrowse) return null
+    return buildList {
+        genre?.let { add("genre=" + encode(it)) }
+        studio?.let { add("studio=" + encode(it.id) + "|" + encode(it.name)) }
+        year?.let { add("year=$it") }
+    }.joinToString("&")
+}
+
+/** The browse filter a saved string stands for; null for nothing saved or a value this version can't read. */
+fun savedBrowse(raw: String?): LibraryQuery? {
+    if (raw.isNullOrEmpty()) return null
+    val parts = raw.split('&').mapNotNull { part ->
+        val at = part.indexOf('=')
+        if (at <= 0) null else part.substring(0, at) to part.substring(at + 1)
+    }.toMap()
+    val genre = parts["genre"]?.let { runCatching { decode(it) }.getOrNull() }?.takeIf { it.isNotBlank() }
+    val studio = parts["studio"]?.split('|', limit = 2)?.takeIf { it.size == 2 }?.let { (id, name) ->
+        runCatching { StudioRef(decode(id), decode(name)) }.getOrNull()
+    }?.takeIf { it.id.isNotBlank() && it.name.isNotBlank() }
+    val year = parts["year"]?.toIntOrNull()
+    if (genre == null && studio == null && year == null) return null
+    return LibraryQuery(genre = genre, studio = studio, year = year)
+}
+
+private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
+
+private fun decode(value: String) = URLDecoder.decode(value, "UTF-8")
 
 /** One page of a library, with the number of titles in all of it. */
 data class LibraryPage(val items: List<MediaItem>, val total: Int)
@@ -88,6 +145,9 @@ internal fun libraryRequest(
     sortBy = query.sort.keys,
     sortOrder = query.sortOrder,
     filters = query.filter.filters,
+    genres = query.genre?.let { listOf(it) },
+    studioIds = query.studio?.let { listOf(JellyfinSession.parseId(it.id)) },
+    years = query.year?.let { listOf(it) },
     startIndex = startIndex,
     limit = limit,
     // Provider ids carry the TMDB id a grid card's preview clip is found by
@@ -114,6 +174,41 @@ suspend fun JellyfinSession.libraryLetterIndex(types: List<BaseItemKind>, parent
     // One item is enough: only the total is read
     val request = libraryRequest(userId, types, parentId?.let(JellyfinSession::parseId), query, 0, 1, bound)
     return api.libraryApi.getItems(request).content.totalRecordCount
+}
+
+/** What a library's browse filter can offer: the genres, studios and years it holds. */
+data class BrowseFilters(val genres: List<String>, val studios: List<StudioRef>, val years: List<Int>)
+
+/**
+ * The genres, studios and years of the library (or of the collection [parentId]), read together.
+ * Years come newest first; a year with no title is not listed.
+ */
+suspend fun JellyfinSession.browseFilters(parentId: String?): BrowseFilters = withContext(Dispatchers.Default) {
+    val parent = parentId?.let(JellyfinSession::parseId)
+    coroutineScope {
+        val genres = async {
+            api.genreApi.getGenres(
+                GetGenresRequest(
+                    parentId = parent, userId = userId,
+                    sortBy = listOf(ItemSortBy.SORT_NAME), enableTotalRecordCount = false,
+                ),
+            ).content.items.mapNotNull { it.name?.takeIf(String::isNotBlank) }
+        }
+        val studios = async {
+            api.studioApi.getStudios(
+                GetStudiosRequest(parentId = parent, userId = userId, enableTotalRecordCount = false),
+            ).content.items.mapNotNull { dto -> dto.name?.takeIf(String::isNotBlank)?.let { StudioRef(dto.id.toString(), it) } }
+        }
+        val years = async {
+            api.yearApi.getYears(
+                GetYearsRequest(
+                    parentId = parent, userId = userId,
+                    sortBy = listOf(ItemSortBy.PRODUCTION_YEAR), sortOrder = listOf(SortOrder.DESCENDING),
+                ),
+            ).content.items.mapNotNull { it.productionYear ?: it.name?.toIntOrNull() }
+        }
+        BrowseFilters(genres.await(), studios.await(), years.await())
+    }
 }
 
 /**
