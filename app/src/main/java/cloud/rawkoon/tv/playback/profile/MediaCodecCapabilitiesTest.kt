@@ -334,8 +334,9 @@ class MediaCodecCapabilitiesTest(
 
 /**
  * The widest and tallest picture among [hardware], or among [software] when the TV has no hardware
- * decoder for the format at all: 0 by 0 when neither does, which caps nothing. A software decoder's
- * larger claim never raises the answer above the hardware's.
+ * decoder for the format at all: a software decoder's larger claim never raises the answer above the
+ * hardware's. 0 by 0 when neither has one, which no picture satisfies, so the profile transcodes
+ * that codec instead of direct playing what the box cannot decode.
  */
 internal fun largestPicture(
 	hardware: List<Pair<Int, Int>>,

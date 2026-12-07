@@ -37,7 +37,7 @@ class DeviceMaxResolutionTest {
     }
 
     @Test
-    fun `no decoder of either kind caps nothing`() {
+    fun `no decoder of either kind reports nothing`() {
         assertEquals(0 to 0, largestPicture(hardware = emptyList(), software = emptyList()))
     }
 }
