@@ -3,6 +3,10 @@ name: Release
 # Push a vX.Y.Z tag to publish; this workflow is the only thing that creates releases. The APKs are signed with the key the first RawkoonTV used, so
 # installed copies update in place, and attached under the names both updaters look for:
 # RawkoonTV-<abi>.apk, RawkoonTV.apk (universal) and a .sha256 next to each.
+#
+# A tag push occasionally gets no run, or one that sits queued for many minutes. Do not delete and
+# re-push the tag to retry: deleting the ref turns the queued run into a startup_failure. Dispatch
+# this workflow on the tag instead, which builds and publishes exactly what the push would have.
 
 on:
   push:
@@ -11,6 +15,13 @@ on:
     tags:
       - 'v[0-9]+.[0-9]+.[0-9]+'
       - 'v[0-9]+.[0-9]+.[0-9]+-(alpha|beta|rc).[0-9]+'
+  # The recovery path for a tag whose run never started: gh workflow run Release -f tag=v1.2.3
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish, e.g. v1.2.3'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -24,10 +35,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The tag is the version.
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
       - name: Check the tag
         env:
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "tag must look like v1.2.3 or v1.2.3-beta.1" >&2; exit 1; }
       - uses: ./.github/actions/setup
@@ -46,7 +58,7 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           mkdir out
           cp app/build/outputs/apk/release/RawkoonTV*.apk out/
