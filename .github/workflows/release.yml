@@ -40,8 +40,14 @@ jobs:
       - name: Check the tag
         env:
           TAG: ${{ inputs.tag || github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]] || { echo "tag must look like v1.2.3 or v1.2.3-beta.1" >&2; exit 1; }
+          # Checkout resolves a branch before a tag of the same name, and the version comes from HEAD:
+          # publish the commit the tag names, never whatever else answered to the name.
+          [[ "$(git rev-parse HEAD)" == "$(git rev-parse "refs/tags/$TAG^{commit}")" ]] || { echo "HEAD is not $TAG" >&2; exit 1; }
+          # Replacing an existing release is a deliberate act, not something a retry does by accident.
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "release $TAG already exists" >&2; exit 1; fi
       - uses: ./.github/actions/setup
       - name: Build, test and sign
         env:
