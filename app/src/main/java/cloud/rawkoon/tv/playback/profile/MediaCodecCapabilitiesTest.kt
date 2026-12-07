@@ -2,6 +2,7 @@
 package cloud.rawkoon.tv.playback.profile
 
 import android.content.Context
+import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.media.MediaFormat
@@ -290,33 +291,57 @@ class MediaCodecCapabilitiesTest(
 		return false
 	}
 
+	/**
+	 * Rawkoon: what the TV's hardware can decode, from jellyfin-androidtv #5956. A software decoder
+	 * beside the hardware ones ("libgav1 says 4K" next to 1080p silicon) must not raise what the
+	 * profile advertises: the server would direct play a picture the box cannot decode.
+	 */
 	fun getMaxResolution(mime: String): Size {
-		var maxWidth = 0
-		var maxHeight = 0
+		val hardware = mutableListOf<Pair<Int, Int>>()
+		val software = mutableListOf<Pair<Int, Int>>()
 
 		for (info in mediaCodecList.codecInfos) {
 			if (info.isEncoder) continue
 
 			try {
-				val capabilities = info.getCapabilitiesForType(mime)
-				val videoCapabilities = capabilities.videoCapabilities ?: continue
-				val supportedWidth = videoCapabilities.supportedWidths?.upper ?: continue
-				val supportedHeight = videoCapabilities.supportedHeights?.upper ?: continue
+				val videoCapabilities = info.getCapabilitiesForType(mime).videoCapabilities ?: continue
+				val width = videoCapabilities.supportedWidths?.upper ?: continue
+				val height = videoCapabilities.supportedHeights?.upper ?: continue
+				if (width <= 0 || height <= 0) continue
 
-				maxWidth = maxOf(maxWidth, supportedWidth)
-				maxHeight = maxOf(maxHeight, supportedHeight)
+				val resolutions = if (isSoftwareDecoder(info)) software else hardware
+				resolutions += width to height
 
 			} catch (_: IllegalArgumentException) {
 				// Decoder not supported - ignore
 			}
 		}
 
+		val (maxWidth, maxHeight) = largestPicture(hardware, software)
 		Log.d(TAG, "Computed max resolution for $mime: ${maxWidth}x$maxHeight")
 
 		return Size(maxWidth, maxHeight)
 	}
 
+	// isSoftwareOnly arrived with API 29; on older systems every decoder counts as hardware
+	private fun isSoftwareDecoder(info: MediaCodecInfo): Boolean =
+		Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && info.isSoftwareOnly
+
 	private companion object {
 		const val TAG = "MediaCodecTest"
 	}
+}
+
+/**
+ * The widest and tallest picture among [hardware], or among [software] when the TV has no hardware
+ * decoder for the format at all: a software decoder's larger claim never raises the answer above the
+ * hardware's. 0 by 0 when neither has one, which no picture satisfies, so the profile transcodes
+ * that codec instead of direct playing what the box cannot decode.
+ */
+internal fun largestPicture(
+	hardware: List<Pair<Int, Int>>,
+	software: List<Pair<Int, Int>>,
+): Pair<Int, Int> {
+	val resolutions = hardware.ifEmpty { software }
+	return (resolutions.maxOfOrNull { it.first } ?: 0) to (resolutions.maxOfOrNull { it.second } ?: 0)
 }
