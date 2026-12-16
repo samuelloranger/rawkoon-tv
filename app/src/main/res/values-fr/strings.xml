@@ -106,6 +106,7 @@
     <string name="row_seasons">Saisons (%1$d)</string>
     <string name="row_cast">Distribution</string>
     <string name="row_similar">Plus comme ça</string>
+    <string name="row_extras">Bonus</string>
     <string name="play">Lecture</string>
     <string name="resume">Reprendre</string>
     <string name="play_episode">Lecture %1$s</string>

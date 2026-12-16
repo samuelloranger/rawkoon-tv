@@ -57,8 +57,11 @@ private suspend fun JellyfinSession.readLocalTrailers(itemId: UUID): List<Traile
     return items.filter { playable(itemId, it) }.map { Trailer(it.name, local = MediaItem.from(it, images)) }
 }
 
-/** Whether [dto] is a trailer item of its own that the player can play by its id, rather than a source of the title. */
-private fun playable(parentId: UUID, dto: BaseItemDto): Boolean {
+/**
+ * Whether [dto] is an item of its own that the player can play by its id, rather than a source of
+ * the title (or a server-built placeholder with no id to name). Shared with the extras read.
+ */
+internal fun playable(parentId: UUID, dto: BaseItemDto): Boolean {
     if (dto.id == parentId || dto.id == NO_ID) return false
     val sources = dto.mediaSources
     // A server that sent no sources at all is trusted; one that sent them must offer something to play

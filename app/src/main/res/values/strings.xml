@@ -110,6 +110,7 @@
     <string name="row_seasons">Seasons (%1$d)</string>
     <string name="row_cast">Cast &amp; crew</string>
     <string name="row_similar">More like this</string>
+    <string name="row_extras">Extras</string>
     <string name="play">Play</string>
     <string name="resume">Resume</string>
     <string name="play_episode">Play %1$s</string>
