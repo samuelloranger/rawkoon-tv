@@ -9,6 +9,7 @@ import cloud.rawkoon.tv.jellyfin.MediaInfo
 import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.jellyfin.Trailer
 import cloud.rawkoon.tv.jellyfin.chooseTrailer
+import cloud.rawkoon.tv.jellyfin.extras
 import cloud.rawkoon.tv.jellyfin.trailers
 import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
@@ -34,8 +35,8 @@ import kotlinx.coroutines.launch
 
 /**
  * A movie's or a show's page, as in Wholphin: the poster, the logo, the meta line, genres and
- * overview, the actions, then the seasons (for a show), the cast and similar titles. The page
- * glides up as focus moves down into the rows.
+ * overview, the actions, then the seasons (for a show), the cast, the title's extras (when it has
+ * any) and similar titles. The page glides up as focus moves down into the rows.
  */
 class DetailsScreen(activity: MainActivity, session: JellyfinSession, private val start: MediaItem) :
     RailScreen(activity, session, if (start.kind == MediaItem.Kind.SERIES) Destination.SHOWS else Destination.MOVIES) {
@@ -114,6 +115,8 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             val seasons = async { if (start.kind == MediaItem.Kind.SERIES) session.seasons(start.id) else emptyList() }
             val next = async { if (start.kind == MediaItem.Kind.SERIES) runCatching { session.nextEpisode(start.id) }.getOrNull() else null }
             val similar = async { runCatching { session.similar(start.id) }.getOrDefault(emptyList()) }
+            // A failed extras read leaves the rest of the page intact, like similar and the trailer
+            val extras = async { runCatching { session.extras(start.id) }.getOrDefault(emptyList()) }
             val trailerList = async { runCatching { session.trailers(start.id) }.getOrDefault(emptyList()) }
             val d = details.await()
             showItem(d.item, d)
@@ -124,7 +127,7 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             actions.showTrailer(trailer != null)
             loadWatchlist(d)
             backdrop.show(backdropRequest(d.item.backdropUrl))
-            addRows(d, seasons.await(), similar.await())
+            addRows(d, seasons.await(), similar.await(), extras.await())
             // Every episode's streams are the heaviest read, so they wait for the page: their chips join the meta line after
             if (start.kind != MediaItem.Kind.SERIES) return@launchLoading
             showMedia = runCatching { session.showMedia(start.id) }.getOrNull() ?: return@launchLoading
@@ -179,7 +182,7 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
         }
     }
 
-    private fun addRows(details: Details, seasons: List<MediaItem>, similar: List<MediaItem>) {
+    private fun addRows(details: Details, seasons: List<MediaItem>, similar: List<MediaItem>, extras: List<MediaItem>) {
         if (seasons.isNotEmpty()) {
             val section = Section(context, "seasons", string(R.string.row_seasons, seasons.size))
             section.row.setCards(
@@ -193,6 +196,17 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
         if (details.people.isNotEmpty()) {
             val section = Section(context, "cast", string(R.string.row_cast))
             section.row.setCards(details.people.map { p -> PersonCard(context, p, app.images).apply { setOnClickListener { activity.push(PersonScreen(activity, session, p, byId = true, active)) } } })
+            addSection(section)
+        }
+        // An extra is played, not opened: it is a short item of its own, so OK starts it in the
+        // player, which reports its progress like any other item's
+        if (extras.isNotEmpty()) {
+            val section = Section(context, "extras", string(R.string.row_extras))
+            section.row.setCards(
+                extras.map { e ->
+                    Card(context, e, true, app.images, {}, { activity.push(PlayerScreen(activity, session, it.item)) }, caption = e.title to e.runtimeMinutes?.let { MediaItem.duration(it) })
+                },
+            )
             addSection(section)
         }
         if (similar.isNotEmpty()) {
