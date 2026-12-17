@@ -1,8 +1,10 @@
 package cloud.rawkoon.tv.screens
 
+import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.jellyfin.FindGroup
@@ -14,7 +16,9 @@ import cloud.rawkoon.tv.ui.Card
 import cloud.rawkoon.tv.ui.Destination
 import cloud.rawkoon.tv.ui.FocusParking
 import cloud.rawkoon.tv.ui.Header
+import cloud.rawkoon.tv.ui.Icon
 import cloud.rawkoon.tv.ui.MessagePanel
+import cloud.rawkoon.tv.ui.PillButton
 import cloud.rawkoon.tv.ui.RowItem
 import cloud.rawkoon.tv.ui.Rows
 import cloud.rawkoon.tv.ui.Section
@@ -23,7 +27,9 @@ import cloud.rawkoon.tv.ui.arrive
 import cloud.rawkoon.tv.ui.backdropRequest
 import cloud.rawkoon.tv.ui.cardCaption
 import cloud.rawkoon.tv.ui.dp
+import cloud.rawkoon.tv.ui.isWithin
 import cloud.rawkoon.tv.ui.label
+import cloud.rawkoon.tv.ui.noClip
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -39,6 +45,8 @@ abstract class RowsPage(
     rowsTop: Int,
     /** The id of the view above the first row, when the page has one: Up from the first row goes to it. */
     private val aboveId: Int = View.NO_ID,
+    /** Room reserved above the rows for the queue bar ([showQueueActions]); the page shifts its rows down by it. */
+    private val queueBarHeight: Int = 0,
 ) : RailScreen(activity, session, active) {
     private val header = Header(context, app.images)
     protected val rows = Rows(context)
@@ -48,6 +56,34 @@ abstract class RowsPage(
 
     /** Set by a long absence: the next rows shown start at the first card of the first row instead of carrying on. */
     private var startOver = false
+
+    /**
+     * "Play all" / "Shuffle" over the rows, for a page whose rows are one list (favorites):
+     * Down from it lands on the first row, Left past its first button on the rail, and Up from
+     * the first row returns to it while it's shown.
+     */
+    private val queueBar = object : LinearLayout(context) {
+        override fun focusSearch(focused: View?, direction: Int): View? {
+            val next = super.focusSearch(focused, direction)
+            return when {
+                direction == View.FOCUS_DOWN -> firstFocus() ?: focused
+                next != null && next.isWithin(this) -> next
+                direction == View.FOCUS_LEFT -> rail.activeItem() ?: focused
+                else -> focused
+            }
+        }
+    }.apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+        visibility = View.GONE
+    }.noClip()
+    private val playAllButton = PillButton(context, context.getString(R.string.play_all), Icon.EPISODES).apply {
+        id = View.generateViewId()
+        visibility = View.GONE
+    }
+    private val shuffleButton = PillButton(context, context.getString(R.string.shuffle), Icon.SHUFFLE).apply { visibility = View.GONE }
+    private var onQueuePlayAll: () -> Unit = {}
+    private var onQueueShuffle: () -> Unit = {}
 
     /** The focused card, whose neighbours are prefetched once focus rests. */
     private var prefetchFrom: Card? = null
@@ -62,6 +98,16 @@ abstract class RowsPage(
             leftMargin = context.dp(Tokens.CONTENT_START)
             topMargin = context.dp(headerTop)
         })
+        if (queueBarHeight > 0) {
+            queueBar.addView(playAllButton)
+            queueBar.addView(shuffleButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(4) })
+            playAllButton.setOnClickListener { onQueuePlayAll() }
+            shuffleButton.setOnClickListener { onQueueShuffle() }
+            content.addView(queueBar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.dp(queueBarHeight)).apply {
+                leftMargin = context.dp(Tokens.CONTENT_START - Tokens.RING_INSET)
+                topMargin = context.dp(rowsTop - queueBarHeight)
+            })
+        }
         content.addView(rows, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT).apply {
             topMargin = context.dp(rowsTop)
         })
@@ -70,6 +116,25 @@ abstract class RowsPage(
         // The rows are clipped to their area, so rows gliding up never pass over the header
         content.clipChildren = true
         header.visibility = View.INVISIBLE
+    }
+
+    /** Hides the queue bar again (the rows it queues are gone). */
+    protected fun hideQueueActions() {
+        if (playAllButton.hasFocus() || shuffleButton.hasFocus()) rail.activeItem()?.requestFocus()
+        playAllButton.visibility = View.GONE
+        shuffleButton.visibility = View.GONE
+        queueBar.visibility = View.GONE
+        rows.sections().firstOrNull()?.row?.cards()?.forEach { it.nextFocusUpId = aboveId }
+    }
+
+    /** Shows the "Play all" / "Shuffle" bar over the rows (the page reserved [queueBarHeight] for it). */
+    protected fun showQueueActions(onPlayAll: () -> Unit, onShuffle: () -> Unit) {
+        onQueuePlayAll = onPlayAll
+        onQueueShuffle = onShuffle
+        playAllButton.visibility = View.VISIBLE
+        shuffleButton.visibility = View.VISIBLE
+        queueBar.visibility = View.VISIBLE
+        rows.sections().firstOrNull()?.row?.cards()?.forEach { it.nextFocusUpId = playAllButton.id }
     }
 
     /** True when the first item is previewed if rows arrive while focus is off the cards (on the rail, say). */
@@ -147,7 +212,8 @@ abstract class RowsPage(
     /** The first row may have changed or moved: Up from its cards leads to what is above, and from no other. */
     private fun rewireUp(oldFirst: Section?, newFirst: Section) {
         oldFirst?.row?.cards()?.forEach { it.nextFocusUpId = View.NO_ID }
-        newFirst.row.cards().forEach { it.nextFocusUpId = aboveId }
+        val up = if (queueBar.visibility == View.VISIBLE) playAllButton.id else aboveId
+        newFirst.row.cards().forEach { it.nextFocusUpId = up }
     }
 
     /**
@@ -157,6 +223,7 @@ abstract class RowsPage(
     protected fun clear() {
         cancelClip()
         if (!hasRows() && backdropUrl == null) return
+        hideQueueActions()
         header.visibility = View.INVISIBLE
         backdropUrl = null
         mainHandler.removeCallbacks(settleBackdrop)

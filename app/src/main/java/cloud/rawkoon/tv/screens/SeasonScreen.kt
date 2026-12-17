@@ -11,6 +11,8 @@ import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
+import cloud.rawkoon.tv.playback.buildPlayQueue
+import cloud.rawkoon.tv.playback.resumeStartId
 import cloud.rawkoon.tv.ui.Card
 import cloud.rawkoon.tv.ui.Chip
 import cloud.rawkoon.tv.ui.Destination
@@ -53,6 +55,9 @@ class SeasonScreen(
     private val parking = FocusParking(context)
     private var seasons: List<MediaItem> = emptyList()
     private var shownSeason: String? = null
+
+    /** The episodes on screen now: what the season's "Play all" / "Shuffle" queues. */
+    private var shownEpisodes: List<MediaItem> = emptyList()
     private var loadJob: Job? = null
 
     /** Whether the season loading now takes focus once its episodes are in. */
@@ -80,8 +85,11 @@ class SeasonScreen(
         content.addView(episodes, at(0, 228, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         content.addView(actions.view, at(start - Tokens.RING_INSET, 412, ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         actions.beforeUse = ::describePending
-        // The episode's card follows the watched button at once, before the server's refresh
+        actions.onPlayAll = { playSeasonQueue(shuffled = false) }
+        actions.onShuffle = { playSeasonQueue(shuffled = true) }
+        // The episode's card follows the watched button at once, before the server's refresh — and so does the snapshot "Play all" queues from
         actions.onChanged = { id, change ->
+            shownEpisodes = shownEpisodes.map { if (it.id == id) change(it) else it }
             episodes.cards().firstNotNullOfOrNull { (it as? Card)?.takeIf { card -> card.item.id == id } }?.let { card -> card.update(change(card.item)) }
         }
         episodes.onLeftEdge = { rail.activeItem() }
@@ -135,12 +143,17 @@ class SeasonScreen(
         val from = seasons.indexOfFirst { it.id == shownSeason }
         val direction = if (quiet || from < 0) 0 else (seasons.indexOfFirst { it.id == season.id } - from).sign
         shownSeason = season.id
+        // The new season's queue waits for its episodes; the old season's must not play from here
+        shownEpisodes = emptyList()
+        actions.showQueueActions(playAll = false, shuffle = false)
         focusOnLoad = focus
         loadJob?.cancel()
         val job = launchLoading(onError = { if (!quiet) toastPageError() }) {
             try {
                 app.awaitStop()
                 val list = session.episodes(seriesId, season.id)
+                shownEpisodes = list
+                actions.showQueueActions(playAll = list.isNotEmpty(), shuffle = list.isNotEmpty())
                 // Focus that went down to the old cards meanwhile is parked too: losing it with them
                 // would hand it to the first tab, and resting there switches to the first season
                 val refocus = episodes.hasFocus()
@@ -174,6 +187,22 @@ class SeasonScreen(
     }
 
     private fun episodeTag(e: MediaItem) = e.episodeNumber?.let { "E$it" }
+
+    /**
+     * The shown season whole, in order from its resume point or shuffled from a random episode:
+     * the episodes are already on screen, so the queue needs no fetch. The cards are rebuilt
+     * into the list at press time, because every watched/favorite toggle on this screen lands
+     * on its card at once while [shownEpisodes] still holds the copies it loaded with — the
+     * queue must start from the marks as they stand now. The snapshot stands in when the cards
+     * are mid-rebuild for another season.
+     */
+    private fun playSeasonQueue(shuffled: Boolean) {
+        val onCards = episodes.cards().mapNotNull { (it as? Card)?.item }
+        val list = if (onCards.map { it.id } == shownEpisodes.map { it.id }) onCards else shownEpisodes
+        val bundle = buildPlayQueue(list, shuffled, startId = if (shuffled) null else resumeStartId(list))
+        if (bundle == null) return toastPageError()
+        activity.push(PlayerScreen(activity, session, bundle.startItem, queue = bundle.queue, queueItems = bundle.itemsById))
+    }
 
     /**
      * The number and title follow focus at once; the rest (chips, overview, actions) waits until

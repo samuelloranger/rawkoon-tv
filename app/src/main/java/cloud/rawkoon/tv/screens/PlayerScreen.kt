@@ -24,6 +24,7 @@ import cloud.rawkoon.tv.jellyfin.nextChapterStart
 import cloud.rawkoon.tv.jellyfin.previousChapterStart
 import cloud.rawkoon.tv.jellyfin.unhideSeries
 import cloud.rawkoon.tv.live.RemoteCommand
+import cloud.rawkoon.tv.playback.PlayQueue
 import cloud.rawkoon.tv.playback.PlaybackService
 import cloud.rawkoon.tv.playback.RememberedTracks
 import cloud.rawkoon.tv.playback.Stream
@@ -69,6 +70,12 @@ import org.jellyfin.sdk.model.api.PlaystateRequest
  * as it plays, so "Continue watching" picks up where you left. The pieces live in
  * [cloud.rawkoon.tv.screens.player]; this screen loads the stream, listens to ExoPlayer and
  * handles the keys.
+ *
+ * Given a [queue] (with its items in [queueItems]), the player walks it: the next button, the
+ * media-next key, the up-next countdown and "Still watching?" all move along the queue, which
+ * was fetched whole before this screen opened, so playing on asks the server for nothing but
+ * the next item's stream. Without one, a single episode still plays its show's next episode,
+ * asked for as before.
  */
 @OptIn(UnstableApi::class)
 class PlayerScreen(
@@ -79,7 +86,11 @@ class PlayerScreen(
     private val initialAudioIndex: Int? = null,
     private val initialSubtitleIndex: Int? = null,
     private val initialMediaSourceId: String? = null,
+    queue: PlayQueue? = null,
+    private val queueItems: Map<String, MediaItem> = emptyMap(),
 ) : Screen(activity) {
+    /** The list being played through, when the screen opened on one; dropped if playback leaves it. */
+    private var queue: PlayQueue? = queue
     override val view = FrameLayout(context).apply {
         setBackgroundColor(Color.BLACK)
         // Park focus here while the controls are hidden, rather than on an invisible button.
@@ -150,9 +161,10 @@ class PlayerScreen(
     private val scrub = ScrubController(context, chrome, player.exo, trickplayLoader, mainHandler, refresh = { updateProgress() })
     private val skipper = SegmentSkipper(
         context, chrome, player.exo, mainHandler, settings,
-        hasNext = { next != null },
+        hasNext = { peekNextItem() != null },
         playNext = { auto -> playNext(auto) },
         plan = { autoplay.plan(settings.autoplayNext, settings.countdownSeconds) },
+        nextIsEpisode = { peekNextItem()?.isEpisode ?: item.isEpisode },
     )
     private val menus: TrackMenus = TrackMenus(context, view, chrome, player, reporter, trackMemory, series = { item.seriesId.takeIf { item.isEpisode } }) { position, audio, subtitleIndex, previous ->
         // A file that already failed to play directly stays transcoded, whatever the new tracks or quality
@@ -198,6 +210,7 @@ class PlayerScreen(
         mediaSourceId: String? = null,
         direct: Boolean = true,
     ) {
+        alignQueue(target)
         item = target
         networkRetries = 0
         mainHandler.removeCallbacks(retryPrepare)
@@ -223,11 +236,15 @@ class PlayerScreen(
                 val s = ready?.stream ?: service.stream(target, startMs, audio, subtitleIndex, mediaSourceId, direct = direct, remembered = remembered, maxBitrateMbps = menus.maxBitrateMbps, preferredAudio = settings.audioLanguage)
                 reporter.stream = s
                 player.load(s, startMs)
-                chrome.nextButton.visibility = if (target.isEpisode) View.VISIBLE else View.GONE
+                // There is a next to play: the queue's next item, or (no queue) an episode's show has one coming
+                val upcoming = peekNextItem()
+                chrome.nextButton.visibility = if (upcoming != null || (queue == null && target.isEpisode)) View.VISIBLE else View.GONE
+                chrome.nextButton.contentDescription = context.getString(if (upcoming?.isEpisode ?: (queue == null && target.isEpisode)) R.string.next_episode else R.string.next_title)
                 chrome.episodesButton.visibility = if (target.isEpisode && target.seriesId != null) View.VISIBLE else View.GONE
                 chrome.chaptersButton.visibility = View.GONE
                 loadChapters(target)
-                val nextLoad = launch { next = if (target.isEpisode) service.nextEpisode(target) else null }
+                // With a queue the next item is already known; without one an episode's next is asked of the server
+                val nextLoad = launch { next = if (queue == null && target.isEpisode) service.nextEpisode(target) else null }
                 launch {
                     val segments = service.segments(target.id)
                     // Credits set to skip by themselves need to know whether an episode follows
@@ -387,19 +404,33 @@ class PlayerScreen(
         mainHandler.postDelayed(tick, delay)
     }
 
+    /** The item playing next would play: the queue's next, already fetched, else the next episode asked of the server. */
+    private fun peekNextItem(): MediaItem? = queue?.peekNext()?.let { queueItems[it] } ?: next
+
+    /**
+     * Puts the queue on [target] when playback starts it from outside the queue's own walk (an
+     * episode picked in the panel, a remote "Play on"). An item the queue never held drops the
+     * queue: its next would be wrong from here on.
+     */
+    private fun alignQueue(target: MediaItem) {
+        val queue = queue ?: return
+        if (queue.currentId == target.id) return
+        if (!queue.jumpTo(target.id)) this.queue = null
+    }
+
     /**
      * Asks for the next episode's stream, and has the player buffer its start, [PREFETCH_LEAD_MS]
      * before the credits (or the end, without them), so the switch doesn't wait on the server.
      */
     private fun schedulePrefetch() {
         mainHandler.removeCallbacks(prefetchCheck)
-        if (next == null || prefetchJob != null || !player.exo.isPlaying || durationMs() <= 0) return
+        if (peekNextItem() == null || prefetchJob != null || !player.exo.isPlaying || durationMs() <= 0) return
         val credits = skipper.segments.firstOrNull { it.type == MediaSegmentType.OUTRO }?.startMs ?: durationMs()
         mainHandler.postDelayed(prefetchCheck, (credits - PREFETCH_LEAD_MS - player.exo.currentPosition).coerceAtLeast(0))
     }
 
     private fun prefetchNext() {
-        val target = next ?: return
+        val target = peekNextItem() ?: return
         if (prefetchJob != null) return
         val startMs = settings.startPosition(target.resumeMs)
         val remembered = target.seriesId?.let(trackMemory::read)
@@ -422,16 +453,21 @@ class PlayerScreen(
         episodePanel.close()
         val s = reporter.stream ?: return close()
         reporter.stop(endStopPosition(player.exo.duration, player.exo.currentPosition, s.durationMs))
-        if (next == null) return close()
+        if (peekNextItem() == null) return close()
         // The credits may already have brought the button up, and its countdown is under way
         if (!skipper.upNextShown) skipper.showUpNext()
     }
 
-    /** Plays the next episode. [auto] is true when nobody asked for it (the countdown ran out), which counts toward "Still watching?". */
+    /**
+     * Plays the next item: the queue's next when there is one (its cursor moves with this), else
+     * the episode that follows. [auto] is true when nobody asked for it (the countdown ran out),
+     * which counts toward "Still watching?".
+     */
     private fun playNext(auto: Boolean) {
-        val target = next ?: return
+        val target = peekNextItem() ?: return
         if (auto) autoplay.onAutoStarted()
         skipper.stopCountdown()
+        queue?.next()
         val position = player.exo.currentPosition
         switchTo(target, advanceStopPosition(position, durationMs(), auto, skipper.upNextShown, skipper.segments))
     }
@@ -538,7 +574,7 @@ class PlayerScreen(
             PlaystateCommand.REWIND -> seekBy(-settings.skipBackMs)
             PlaystateCommand.FAST_FORWARD -> seekBy(settings.skipForwardMs)
             PlaystateCommand.PLAY_PAUSE -> togglePause()
-            PlaystateCommand.NEXT_TRACK -> if (next != null) playNext(auto = false)
+            PlaystateCommand.NEXT_TRACK -> if (peekNextItem() != null) playNext(auto = false)
             PlaystateCommand.PREVIOUS_TRACK -> playPrevious()
         }
     }
@@ -554,10 +590,18 @@ class PlayerScreen(
     }
 
     /**
-     * The episode before this one. The player keeps no queue or history, so "previous track" means
-     * the previous episode of the show; on a film, or at the show's start, it does nothing.
+     * The item before this one: the queue's previous when there is a queue (its cursor steps
+     * back with this), else the previous episode of the show, asked of the server. At the start
+     * of a queue an episode still steps to the episode before the queue's first; on a film
+     * there is nothing before it.
      */
     private fun playPrevious() {
+        queue?.peekPrevious()?.let { id -> queueItems[id] }?.let { previous ->
+            skipper.stopCountdown()
+            queue?.previous()
+            switchTo(previous, player.exo.currentPosition)
+            return
+        }
         val current = item
         if (!current.isEpisode) return
         skipper.stopCountdown()
@@ -607,7 +651,7 @@ class PlayerScreen(
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
-                if (down && next != null) playNext(auto = false)
+                if (down) playNext(auto = false)
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_SKIP_FORWARD -> {

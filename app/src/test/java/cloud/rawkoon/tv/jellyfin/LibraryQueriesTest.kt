@@ -115,6 +115,16 @@ class LibraryQueriesTest {
     }
 
     @Test
+    fun `a whole-list walk starts a page every pageSize titles, and nothing for an empty list`() {
+        assertEquals(emptyList<Int>(), pageStarts(0, 100))
+        assertEquals(listOf(0), pageStarts(1, 100))
+        assertEquals(listOf(0), pageStarts(100, 100))
+        assertEquals(listOf(0, 100), pageStarts(101, 100))
+        assertEquals(listOf(0, 100, 200), pageStarts(250, 100))
+        assertEquals(listOf(0, 3, 6, 9), pageStarts(10, 3))
+    }
+
+    @Test
     fun `no browse filter saves nothing and unreadable values read as none`() {
         assertNull(LibraryQuery().browseKey())
         assertNull(savedBrowse(null))
