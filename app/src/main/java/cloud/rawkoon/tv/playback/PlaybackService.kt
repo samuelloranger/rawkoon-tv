@@ -7,12 +7,18 @@ import cloud.rawkoon.tv.data.Prefs
 import cloud.rawkoon.tv.jellyfin.Chapter
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.LibraryQuery
+import cloud.rawkoon.tv.jellyfin.LibrarySort
 import cloud.rawkoon.tv.jellyfin.MediaInfo
 import cloud.rawkoon.tv.jellyfin.ServerVersionGate
 import cloud.rawkoon.tv.jellyfin.chaptersOf
+import cloud.rawkoon.tv.jellyfin.libraryAll
 import cloud.rawkoon.tv.playback.profile.createDeviceProfile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -27,6 +33,7 @@ import org.jellyfin.sdk.api.client.extensions.trickPlayApi
 import org.jellyfin.sdk.api.client.extensions.videoApi
 import org.jellyfin.sdk.api.client.util.AuthorizationHeaderBuilder
 import org.jellyfin.sdk.model.ServerVersion
+import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.DeviceProfile
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.MediaSegmentType
@@ -344,6 +351,57 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
                 limit = EPISODE_SCAN_LIMIT,
             ),
         ).content.items.map { MediaItem.from(it, session.images) }
+
+    /**
+     * Every episode of a show, season by season in the server's order, with the episode "Play"
+     * would resume at (or the first in progress/unwatched) as the start: what "Play all" of a
+     * show starts from and then walks through the series.
+     */
+    suspend fun seriesQueueItems(seriesId: String): Pair<List<MediaItem>, String?> {
+        val episodes = session.seasons(seriesId).flatMap { seasonEpisodes(seriesId, it.id) }
+        val resume = attempt("show resume") { session.nextEpisode(seriesId) }
+        val startId = resume?.id?.takeIf { id -> episodes.any { it.id == id } } ?: resumeStartId(episodes)
+        return episodes to startId
+    }
+
+    /** The playable titles of a whole library, collection or filtered grid, in the query's order. */
+    suspend fun libraryQueueItems(types: List<BaseItemKind>, parentId: String?, query: LibraryQuery): List<MediaItem> =
+        expandPlayable(session.libraryAll(types, parentId, query))
+
+    /**
+     * The playable titles behind [items], in their order: a movie or episode is itself, a show
+     * is the episode it resumes at, and a collection (or anything else with children) is its
+     * titles in release order, expanded the same way. An item that yields nothing — a show with
+     * no episode, a failed read — is left out rather than failing the whole list, and a title
+     * reached twice (a favorite show and its episode both listed) plays once.
+     *
+     * shortcut: expansion asks the server once per show, all at once; a grid of hundreds of
+     * shows pressed for "Play all" waits on its slowest answer, which is still one press's wait,
+     * not playback's.
+     */
+    suspend fun expandPlayable(items: List<MediaItem>): List<MediaItem> = coroutineScope {
+        items.map { item ->
+            async {
+                try {
+                    when (item.kind) {
+                        MediaItem.Kind.MOVIE, MediaItem.Kind.EPISODE -> listOf(item)
+                        MediaItem.Kind.SERIES -> session.nextEpisode(item.id)?.let { listOf(it) } ?: emptyList()
+                        // A season has no file of its own, and its show's resume episode is not its first
+                        MediaItem.Kind.SEASON -> emptyList()
+                        else -> libraryQueueItems(
+                            listOf(BaseItemKind.MOVIE, BaseItemKind.SERIES), item.id,
+                            LibraryQuery(sort = LibrarySort.YEAR),
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w(TAG, "queue expansion failed for ${item.id}", e)
+                    emptyList()
+                }
+            }
+        }.awaitAll().flatten().distinctBy { it.id }
+    }
 
     /** Runs [block], giving null (and a log line) when it fails; cancellation is not a failure. */
     private inline fun <T> attempt(what: String, block: () -> T): T? = try {

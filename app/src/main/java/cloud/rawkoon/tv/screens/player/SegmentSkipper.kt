@@ -14,8 +14,9 @@ import org.jellyfin.sdk.model.api.MediaSegmentType
 /**
  * The skip button over an intro, recap, preview or the credits, and the up-next button after the
  * end. What each kind of segment gets (the button, an automatic skip, nothing) comes from
- * [settings]. [hasNext] says whether an episode follows (the credits button then reads "Next
- * episode" and plays it); [playNext] starts it, with `auto` true when nobody asked for it.
+ * [settings]. [hasNext] says whether something follows (the credits button then reads "Next
+ * episode" — or just "Next" when what follows is no episode, which [nextIsEpisode] says — and
+ * plays it); [playNext] starts it, with `auto` true when nobody asked for it.
  * [plan] says how the up-next button should read (counting down, or waiting for OK).
  */
 class SegmentSkipper(
@@ -27,6 +28,7 @@ class SegmentSkipper(
     private val hasNext: () -> Boolean,
     private val playNext: (auto: Boolean) -> Unit,
     private val plan: () -> UpNextPlan,
+    private val nextIsEpisode: () -> Boolean = { true },
 ) {
     var segments: List<Segment> = emptyList()
 
@@ -44,7 +46,7 @@ class SegmentSkipper(
         override fun run() {
             countdown--
             if (countdown <= 0) playNext(true) else {
-                upNext.label.text = context.getString(R.string.up_next_in, countdown)
+                upNext.label.text = nextLabel(countdown)
                 main.postDelayed(this, 1_000)
             }
         }
@@ -92,7 +94,7 @@ class SegmentSkipper(
             SkipAction.SHOW_BUTTON -> {
                 skip.label.text = context.getString(
                     when {
-                        segment.type == MediaSegmentType.OUTRO && hasNext() -> R.string.next_episode
+                        segment.type == MediaSegmentType.OUTRO && hasNext() -> if (nextIsEpisode()) R.string.next_episode else R.string.next_title
                         segment.type == MediaSegmentType.INTRO -> R.string.skip_intro
                         segment.type == MediaSegmentType.RECAP -> R.string.skip_recap
                         segment.type == MediaSegmentType.PREVIEW -> R.string.skip_preview
@@ -149,10 +151,10 @@ class SegmentSkipper(
         val seconds = plan.countdownSeconds
         when {
             plan.stillWatching -> upNext.label.text = context.getString(R.string.still_watching)
-            seconds == null -> upNext.label.text = context.getString(R.string.next_episode)
+            seconds == null -> upNext.label.text = context.getString(if (nextIsEpisode()) R.string.next_episode else R.string.next_title)
             else -> {
                 countdown = seconds
-                upNext.label.text = context.getString(R.string.up_next_in, countdown)
+                upNext.label.text = nextLabel(countdown)
                 main.postDelayed(countdownStep, 1_000)
             }
         }
@@ -164,6 +166,10 @@ class SegmentSkipper(
     fun stopCountdown() {
         main.removeCallbacks(countdownStep)
     }
+
+    /** What the up-next button says while counting down: an episode's next is named as such, anything else is just up next. */
+    private fun nextLabel(seconds: Int): String =
+        context.getString(if (nextIsEpisode()) R.string.up_next_in else R.string.up_next_in_title, seconds)
 
     /** Hides both buttons, for a new item. */
     fun hide() {

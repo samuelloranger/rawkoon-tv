@@ -168,6 +168,42 @@ suspend fun JellyfinSession.libraryPage(types: List<BaseItemKind>, parentId: Str
         LibraryPage(result.items.map { MediaItem.from(it, images) }, result.totalRecordCount)
     }
 
+/**
+ * The start index of every page of [pageSize] covering [total] titles, first page included:
+ * the walk [libraryAll] makes. A page size that asks for nothing pages nothing.
+ */
+internal fun pageStarts(total: Int, pageSize: Int): List<Int> {
+    require(pageSize > 0) { "pageSize must be positive" }
+    if (total <= 0) return emptyList()
+    return (0 until total step pageSize).toList()
+}
+
+/**
+ * Every title of [types] (all libraries, or the collection [parentId]) under [query], page by
+ * page in the query's own order — the list "Play all" starts from. Pages are fetched one at a
+ * time, in order, so the list is the grid's list without titles repeating or shifting between
+ * requests; the walk stops at the first page the server answers empty, whatever its total says.
+ *
+ * shortcut: the whole list is held in memory (a library of thousands is still just their items,
+ * and the press that asks for it is rare); a windowed queue that pages on demand would need the
+ * player to fetch mid-playback, which the queue exists to avoid.
+ */
+suspend fun JellyfinSession.libraryAll(
+    types: List<BaseItemKind>,
+    parentId: String?,
+    query: LibraryQuery,
+    pageSize: Int = PagedItems.PAGE_SIZE,
+): List<MediaItem> {
+    val first = libraryPage(types, parentId, query, 0, pageSize)
+    val items = first.items.toMutableList()
+    for (start in pageStarts(first.total, pageSize).drop(1)) {
+        val page = libraryPage(types, parentId, query, start, pageSize)
+        if (page.items.isEmpty()) break
+        items += page.items
+    }
+    return items
+}
+
 /** Where the first title starting with [letter] sits in a title-sorted grid; one request, whatever the size of the library. */
 suspend fun JellyfinSession.libraryLetterIndex(types: List<BaseItemKind>, parentId: String?, query: LibraryQuery, letter: Char): Int {
     val bound = letterBound(letter, query.descending) ?: return 0

@@ -127,7 +127,11 @@
     <string name="skip_credits">Skip credits</string>
     <string name="skip_preview">Skip preview</string>
     <string name="next_episode">Next episode</string>
+    <string name="next_title">Next</string>
     <string name="up_next_in">Next episode in %1$d s</string>
+    <string name="up_next_in_title">Up next in %1$d s</string>
+    <string name="play_all">Play all</string>
+    <string name="shuffle">Shuffle</string>
     <string name="play_now">Play now</string>
     <string name="subtitles">Subtitles</string>
     <string name="audio">Audio</string>

@@ -123,7 +123,11 @@
     <string name="skip_credits">Passer le générique</string>
     <string name="skip_preview">Passer l\'aperçu</string>
     <string name="next_episode">Épisode suivant</string>
+    <string name="next_title">Suivant</string>
     <string name="up_next_in">Épisode suivant dans %1$d s</string>
+    <string name="up_next_in_title">Suivant dans %1$d s</string>
+    <string name="play_all">Tout lire</string>
+    <string name="shuffle">Aléatoire</string>
     <string name="play_now">Lire maintenant</string>
     <string name="subtitles">Sous-titres</string>
     <string name="audio">Audio</string>

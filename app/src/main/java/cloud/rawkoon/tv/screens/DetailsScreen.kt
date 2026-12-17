@@ -13,6 +13,8 @@ import cloud.rawkoon.tv.jellyfin.extras
 import cloud.rawkoon.tv.jellyfin.trailers
 import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
+import cloud.rawkoon.tv.playback.PlaybackService
+import cloud.rawkoon.tv.playback.buildPlayQueue
 import cloud.rawkoon.tv.rawkoon.RawkoonHome
 import cloud.rawkoon.tv.rawkoon.rawkoonDiscover
 import cloud.rawkoon.tv.ui.Card
@@ -53,6 +55,9 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
     private var loadJob: Job? = null
     private var refreshJob: Job? = null
 
+    /** A queue fetch under way: a second press while it runs opens no second player. */
+    private var queueBusy = false
+
     /** Whether Rawkoon's watchlist holds the title; null until known, or when the page has no way to ask. */
     private var inList: Boolean? = null
     private var listBusy = false
@@ -64,6 +69,11 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
         block.setActions(actions.view)
         actions.onWatchlist = ::toggleWatchlist
         actions.onTrailer = { trailer?.let { openTrailer(activity, session, it) } }
+        actions.onPlayAll = { playQueue(shuffled = false) }
+        actions.onShuffle = { playQueue(shuffled = true) }
+        // A show plays through its episodes and a collection through its titles; a film is one item already
+        val hasList = start.kind == MediaItem.Kind.SERIES || start.kind == MediaItem.Kind.OTHER
+        actions.showQueueActions(hasList, hasList)
         // New artwork from "…" shows on the page at once; the toggles leave the image URLs alone
         actions.onChanged = { id, change ->
             if (id == item.id) {
@@ -132,6 +142,37 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             if (start.kind != MediaItem.Kind.SERIES) return@launchLoading
             showMedia = runCatching { session.showMedia(start.id) }.getOrNull() ?: return@launchLoading
             block.setMeta(metaChips(d.item, d))
+        }
+    }
+
+    /**
+     * "Play all" / "Shuffle": fetches the list behind this page whole (a show's episodes, a
+     * collection's titles), then opens the player on it — in order from the resume point, or
+     * shuffled from a random title. The player walks the queue from there.
+     */
+    private fun playQueue(shuffled: Boolean) {
+        if (queueBusy) return
+        queueBusy = true
+        val current = item
+        scope.launch {
+            try {
+                val service = PlaybackService(context, session)
+                val (items, startId) = if (current.kind == MediaItem.Kind.SERIES) {
+                    service.seriesQueueItems(current.id)
+                } else {
+                    service.expandPlayable(listOf(current)) to null
+                }
+                val bundle = buildPlayQueue(items, shuffled, startId = if (shuffled) null else startId)
+                if (bundle == null) toastPageError() else {
+                    activity.push(PlayerScreen(activity, session, bundle.startItem, queue = bundle.queue, queueItems = bundle.itemsById))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toastPageError()
+            } finally {
+                queueBusy = false
+            }
         }
     }
 

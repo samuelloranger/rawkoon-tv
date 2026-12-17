@@ -24,12 +24,15 @@ import cloud.rawkoon.tv.jellyfin.savedSort
 import cloud.rawkoon.tv.jellyfin.sortKey
 import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
+import cloud.rawkoon.tv.playback.PlaybackService
+import cloud.rawkoon.tv.playback.buildPlayQueue
 import cloud.rawkoon.tv.rawkoon.rawkoonDiscover
 import cloud.rawkoon.tv.ui.riseIn
 import cloud.rawkoon.tv.ui.ChoiceDialog
 import cloud.rawkoon.tv.ui.Destination
 import cloud.rawkoon.tv.ui.Fonts
 import cloud.rawkoon.tv.ui.Header
+import cloud.rawkoon.tv.ui.Icon
 import cloud.rawkoon.tv.ui.LetterColumn
 import cloud.rawkoon.tv.ui.MessagePanel
 import cloud.rawkoon.tv.ui.PillButton
@@ -67,6 +70,11 @@ class LibraryScreen(
     private val count = label(context, 12f, Tokens.textMuted, Fonts.medium(context))
     private val sortButton = PillButton(context, "")
     private val filterButton = PillButton(context, "")
+
+    /** "Play all" / "Shuffle" for the grid as filtered and sorted; shown once titles are in (never on the collections index). */
+    private val playAllButton = PillButton(context, string(R.string.play_all), Icon.EPISODES).apply { visibility = View.GONE }
+    private val shuffleButton = PillButton(context, string(R.string.shuffle), Icon.SHUFFLE).apply { visibility = View.GONE }
+    private var queueBusy = false
     private val message = MessagePanel(context)
     private val header = Header(context, app.images, compact = true)
     private val bar = object : LinearLayout(context) {
@@ -117,6 +125,11 @@ class LibraryScreen(
         override fun firstPageLoaded(total: Int, jumpIndex: Int?) {
             grid.pageLoaded(0, firstLoad = true, arriving = isFullyShown && total > 0)
             count.text = context.resources.getQuantityString(R.plurals.library_count, total, total)
+            // The collections index itself holds no playable titles; every other grid queues whole
+            val queueable = total > 0 && (parentId != null || kind != Destination.COLLECTIONS)
+            if (!queueable && (playAllButton.hasFocus() || shuffleButton.hasFocus())) sortButton.requestFocus()
+            playAllButton.visibility = if (queueable) View.VISIBLE else View.GONE
+            shuffleButton.visibility = if (queueable) View.VISIBLE else View.GONE
             if (isFullyShown) count.riseIn(rise = 4f, duration = Tokens.HEADER_IN_MS)
             if (total == 0) {
                 val filtered = loader.query.filter != LibraryFilter.ALL || loader.query.hasBrowse
@@ -166,6 +179,8 @@ class LibraryScreen(
         }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = context.dp(TITLE_GAP) })
         bar.addView(sortButton)
         bar.addView(filterButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(BUTTON_GAP) })
+        bar.addView(playAllButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(BUTTON_GAP) })
+        bar.addView(shuffleButton, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(BUTTON_GAP) })
         bar.addView(count, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(COUNT_GAP) })
         content.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             leftMargin = context.dp(Tokens.CONTENT_START - Tokens.RING_INSET - BAR_BLEED)
@@ -198,6 +213,8 @@ class LibraryScreen(
         letters.onLeft = { grid.focusTarget() }
         sortButton.setOnClickListener { showSortChoices() }
         filterButton.setOnClickListener { showFilterChoices() }
+        playAllButton.setOnClickListener { playGridQueue(shuffled = false) }
+        shuffleButton.setOnClickListener { playGridQueue(shuffled = true) }
         paintButtons()
         // The shared sort decides the first load, so the page loads once; a slow Rawkoon gets a moment, then the local copy stands
         scope.launch {
@@ -330,6 +347,31 @@ class LibraryScreen(
         backdropUrl = url
         mainHandler.removeCallbacks(settleBackdrop)
         mainHandler.postDelayed(settleBackdrop, Tokens.BACKDROP_SETTLE_MS)
+    }
+
+    /**
+     * "Play all" / "Shuffle" for the grid as it stands: fetches every title the current sort and
+     * filter page in (a show as its resume episode), then opens the player on the queue — in
+     * grid order from the first title, or shuffled from a random one.
+     */
+    private fun playGridQueue(shuffled: Boolean) {
+        if (queueBusy) return
+        queueBusy = true
+        scope.launch {
+            try {
+                val items = PlaybackService(context, session).libraryQueueItems(types, parentId, loader.query)
+                val bundle = buildPlayQueue(items, shuffled)
+                if (bundle == null) toastPageError() else {
+                    activity.push(PlayerScreen(activity, session, bundle.startItem, queue = bundle.queue, queueItems = bundle.itemsById))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toastPageError()
+            } finally {
+                queueBusy = false
+            }
+        }
     }
 
     /** A collection opens its own grid; a movie or show opens its page. */

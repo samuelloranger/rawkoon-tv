@@ -47,6 +47,12 @@ class ActionBar(private val screen: RailScreen) {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }.noClip()
+    /** "Play all": the whole list behind this page, in order. Shown by [showQueueActions]. */
+    val playAll = PillButton(context, context.getString(R.string.play_all), Icon.EPISODES, height = 40).apply { visibility = View.GONE }
+
+    /** "Shuffle": the same list, shuffled. Shown by [showQueueActions]. */
+    val shuffle = PillButton(context, context.getString(R.string.shuffle), Icon.SHUFFLE, height = 40).apply { visibility = View.GONE }
+
     private val watched = CircleButton(context, Icon.CHECK, context.getString(R.string.watched))
     private val favorite = CircleButton(context, Icon.HEART, context.getString(R.string.favorite))
     private val trailer = CircleButton(context, Icon.FILM, context.getString(R.string.title_trailer)).apply { visibility = View.GONE }
@@ -62,6 +68,12 @@ class ActionBar(private val screen: RailScreen) {
     /** The trailer button was pressed; the page plays the trailer it read. */
     var onTrailer: () -> Unit = {}
 
+    /** "Play all" was pressed; the page builds the queue for its list and opens the player on it. */
+    var onPlayAll: () -> Unit = {}
+
+    /** "Shuffle" was pressed; the page builds a shuffled queue for its list and opens the player on it. */
+    var onShuffle: () -> Unit = {}
+
     /** For a show: the episode the play button resumes or starts. */
     var next: MediaItem? = null
 
@@ -73,12 +85,16 @@ class ActionBar(private val screen: RailScreen) {
 
     init {
         view.addView(primary)
+        view.addView(playAll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
+        view.addView(shuffle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         view.addView(trailer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
         view.addView(watched, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
         view.addView(favorite, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         view.addView(watchlist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         view.addView(more, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         primary.setOnClickListener { play() }
+        playAll.setOnClickListener { beforeUse(); onPlayAll() }
+        shuffle.setOnClickListener { beforeUse(); onShuffle() }
         trailer.setOnClickListener { onTrailer() }
         watched.setOnClickListener { toggle(watched = true) }
         favorite.setOnClickListener { toggle(watched = false) }
@@ -127,6 +143,18 @@ class ActionBar(private val screen: RailScreen) {
     fun showTrailer(has: Boolean) {
         if (!has && trailer.hasFocus()) primary.requestFocus()
         trailer.visibility = if (has) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Shows the "Play all" and "Shuffle" pills when the page behind the bar has a list to play
+     * through (a show's episodes, a season's). A hidden focused pill hands focus to the main
+     * action, like the other toggles here.
+     */
+    fun showQueueActions(playAll: Boolean, shuffle: Boolean) {
+        if (!playAll && this.playAll.hasFocus()) primary.requestFocus()
+        if (!shuffle && this.shuffle.hasFocus()) primary.requestFocus()
+        this.playAll.visibility = if (playAll) View.VISIBLE else View.GONE
+        this.shuffle.visibility = if (shuffle) View.VISIBLE else View.GONE
     }
 
     /** Plays the item, or for a show the episode it is at. */
