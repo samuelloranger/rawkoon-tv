@@ -114,6 +114,24 @@ class PlayQueueTest {
     }
 
     @Test
+    fun `removing the current middle item lands on the one after it, ordered and shuffled`() {
+        val ordered = PlayQueue(listOf("a", "b", "c"), startId = "b")
+        assertTrue(ordered.remove("b"))
+        assertEquals("c", ordered.currentId)
+        assertEquals("a", ordered.peekPrevious())
+        assertNull(ordered.peekNext())
+
+        val shuffled = PlayQueue(ids, shuffled = true, seed = 7L)
+        val lap = shuffled.playSequence.toList()
+        val middle = lap[3]
+        assertTrue(shuffled.jumpTo(middle))
+        assertTrue(shuffled.remove(middle))
+        assertEquals(lap[4], shuffled.currentId)
+        assertEquals(lap[2], shuffled.peekPrevious())
+        assertEquals(lap[5], shuffled.peekNext())
+    }
+
+    @Test
     fun `jumping lands in the round being played, and misses what the queue doesn't hold`() {
         val queue = PlayQueue(ids, shuffled = true, seed = 11L)
         val target = queue.playSequence[2]

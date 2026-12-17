@@ -87,8 +87,9 @@ class SeasonScreen(
         actions.beforeUse = ::describePending
         actions.onPlayAll = { playSeasonQueue(shuffled = false) }
         actions.onShuffle = { playSeasonQueue(shuffled = true) }
-        // The episode's card follows the watched button at once, before the server's refresh
+        // The episode's card follows the watched button at once, before the server's refresh — and so does the snapshot "Play all" queues from
         actions.onChanged = { id, change ->
+            shownEpisodes = shownEpisodes.map { if (it.id == id) change(it) else it }
             episodes.cards().firstNotNullOfOrNull { (it as? Card)?.takeIf { card -> card.item.id == id } }?.let { card -> card.update(change(card.item)) }
         }
         episodes.onLeftEdge = { rail.activeItem() }
@@ -189,10 +190,16 @@ class SeasonScreen(
 
     /**
      * The shown season whole, in order from its resume point or shuffled from a random episode:
-     * the episodes are already on screen, so the queue needs no fetch.
+     * the episodes are already on screen, so the queue needs no fetch. The cards are rebuilt
+     * into the list at press time, because every watched/favorite toggle on this screen lands
+     * on its card at once while [shownEpisodes] still holds the copies it loaded with — the
+     * queue must start from the marks as they stand now. The snapshot stands in when the cards
+     * are mid-rebuild for another season.
      */
     private fun playSeasonQueue(shuffled: Boolean) {
-        val bundle = buildPlayQueue(shownEpisodes, shuffled, startId = if (shuffled) null else resumeStartId(shownEpisodes))
+        val onCards = episodes.cards().mapNotNull { (it as? Card)?.item }
+        val list = if (onCards.map { it.id } == shownEpisodes.map { it.id }) onCards else shownEpisodes
+        val bundle = buildPlayQueue(list, shuffled, startId = if (shuffled) null else resumeStartId(list))
         if (bundle == null) return toastPageError()
         activity.push(PlayerScreen(activity, session, bundle.startItem, queue = bundle.queue, queueItems = bundle.itemsById))
     }

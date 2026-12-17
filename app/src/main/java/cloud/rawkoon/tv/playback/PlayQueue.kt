@@ -106,9 +106,10 @@ class PlayQueue(
      */
     fun remove(id: String): Boolean {
         if (!source.remove(id)) return false
-        val removedUpToCursor = sequence.subList(0, (cursor + 1).coerceIn(0, sequence.size)).count { it == id }
+        // Only laps through [id] before the cursor shift it: the item after a removed current takes its index
+        val removedBeforeCursor = sequence.subList(0, cursor.coerceIn(0, sequence.size)).count { it == id }
         sequence.removeAll { it == id }
-        cursor -= removedUpToCursor
+        cursor -= removedBeforeCursor
         if (sequence.isEmpty()) cursor = -1
         else if (cursor >= sequence.size) cursor = sequence.size - 1
         else if (cursor < 0) cursor = 0
