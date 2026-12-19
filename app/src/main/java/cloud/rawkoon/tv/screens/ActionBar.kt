@@ -12,6 +12,7 @@ import cloud.rawkoon.tv.MainActivity
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.MediaVersion
 import cloud.rawkoon.tv.jellyfin.Trailer
 import cloud.rawkoon.tv.ui.CircleButton
 import cloud.rawkoon.tv.ui.EntryRow
@@ -53,6 +54,13 @@ class ActionBar(private val screen: RailScreen) {
     /** "Shuffle": the same list, shuffled. Shown by [showQueueActions]. */
     val shuffle = PillButton(context, context.getString(R.string.shuffle), Icon.SHUFFLE, height = 40).apply { visibility = View.GONE }
 
+    /** "Version": which file of the title to play, when it is held as more than one. Shown by [showVersions]. */
+    val version = PillButton(context, context.getString(R.string.media_version), Icon.LAYERS, height = 40).apply { visibility = View.GONE }
+
+    /** The item the version pill plays, and the files it may choose between; null when there is no choice. */
+    private var versionTarget: MediaItem? = null
+    private var versionOptions: List<MediaVersion> = emptyList()
+
     private val watched = CircleButton(context, Icon.CHECK, context.getString(R.string.watched))
     private val favorite = CircleButton(context, Icon.HEART, context.getString(R.string.favorite))
     private val trailer = CircleButton(context, Icon.FILM, context.getString(R.string.title_trailer)).apply { visibility = View.GONE }
@@ -85,6 +93,7 @@ class ActionBar(private val screen: RailScreen) {
 
     init {
         view.addView(primary)
+        view.addView(version, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
         view.addView(playAll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
         view.addView(shuffle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         view.addView(trailer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(6) })
@@ -93,6 +102,11 @@ class ActionBar(private val screen: RailScreen) {
         view.addView(watchlist, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         view.addView(more, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = context.dp(2) })
         primary.setOnClickListener { play() }
+        version.setOnClickListener {
+            beforeUse()
+            val target = versionTarget ?: return@setOnClickListener
+            screen.cardMenus.openVersions(target, versionOptions)
+        }
         playAll.setOnClickListener { beforeUse(); onPlayAll() }
         shuffle.setOnClickListener { beforeUse(); onShuffle() }
         trailer.setOnClickListener { onTrailer() }
@@ -112,6 +126,14 @@ class ActionBar(private val screen: RailScreen) {
         primary.label.text = playLabel(item)
         watched.setOn(item.played)
         favorite.setOn(item.favorite)
+        // The pill's choice belongs to its target: a movie's own id, or — for a show, whose item
+        // is the show — the next episode's. Anything else is a stale choice from another title
+        // (or another episode), and Play would no longer start what the pill offers.
+        val target = versionTarget
+        val expected = if (item.kind == MediaItem.Kind.SERIES) next?.id else item.id
+        if (target != null && target.id != expected) {
+            showVersions(null, emptyList())
+        }
         showMore(item)
     }
 
@@ -143,6 +165,18 @@ class ActionBar(private val screen: RailScreen) {
     fun showTrailer(has: Boolean) {
         if (!has && trailer.hasFocus()) primary.requestFocus()
         trailer.visibility = if (has) View.VISIBLE else View.GONE
+    }
+
+    /**
+     * Shows the "Version" pill when [target] (the item Play would start: the movie itself, or
+     * a show's next episode) is held as more than one file, [versions] being those files. A
+     * hidden focused pill hands focus to the main action, like the other toggles here.
+     */
+    fun showVersions(target: MediaItem?, versions: List<MediaVersion>) {
+        versionTarget = target?.takeIf { versions.size > 1 }
+        versionOptions = if (versionTarget == null) emptyList() else versions
+        if (versionTarget == null && version.hasFocus()) primary.requestFocus()
+        version.visibility = if (versionTarget == null) View.GONE else View.VISIBLE
     }
 
     /**
@@ -210,9 +244,9 @@ class ActionBar(private val screen: RailScreen) {
     }
 
     internal companion object {
-        /** What the bar's own buttons do: play or resume, watched, favorite and "My list". */
+        /** What the bar's own buttons do: play or resume, the version pill, watched, favorite and "My list". */
         val BAR_ACTIONS = setOf(
-            CardAction.PLAY, CardAction.RESUME, CardAction.MARK_WATCHED, CardAction.MARK_UNWATCHED,
+            CardAction.PLAY, CardAction.RESUME, CardAction.PLAY_VERSION, CardAction.MARK_WATCHED, CardAction.MARK_UNWATCHED,
             CardAction.ADD_FAVORITE, CardAction.REMOVE_FAVORITE, CardAction.ADD_TO_LIST, CardAction.REMOVE_FROM_LIST,
         )
     }
@@ -224,7 +258,15 @@ class ActionBar(private val screen: RailScreen) {
  */
 internal fun openTrailer(activity: MainActivity, session: JellyfinSession, trailer: Trailer) {
     trailer.local?.let {
-        activity.push(PlayerScreen(activity, session, it))
+        // A trailer with an item of its own reports like any other playback; one held as a media
+        // source of its feature reports nothing, or its positions would land on the feature
+        activity.push(
+            PlayerScreen(
+                activity, session, it,
+                initialMediaSourceId = trailer.mediaSourceId,
+                reportProgress = trailer.mediaSourceId == null,
+            ),
+        )
         return
     }
     val url = trailer.url ?: return

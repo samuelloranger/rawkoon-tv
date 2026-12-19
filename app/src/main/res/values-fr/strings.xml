@@ -128,6 +128,9 @@
     <string name="up_next_in_title">Suivant dans %1$d s</string>
     <string name="play_all">Tout lire</string>
     <string name="shuffle">Aléatoire</string>
+    <string name="play_version">Choisir la version…</string>
+    <string name="media_version">Version</string>
+    <string name="media_version_number">Version %1$d</string>
     <string name="play_now">Lire maintenant</string>
     <string name="subtitles">Sous-titres</string>
     <string name="audio">Audio</string>

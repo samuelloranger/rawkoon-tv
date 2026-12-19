@@ -26,6 +26,14 @@ class ProgressReporter(
     /** The stream playing now, or null between streams. */
     var stream: Stream? = null
 
+    /**
+     * Whether anything is reported at all. Off for a stream that is not its item's own playback —
+     * a trailer held as a media source of the feature, whose start, progress and stop would
+     * otherwise be written against the feature, resume point included. A transcode of such a
+     * stream still gets ended on stop; nothing is reported for it.
+     */
+    var enabled = true
+
     /** True once the stream has played, and so has been reported as started. */
     var started = false
         private set
@@ -53,15 +61,17 @@ class ProgressReporter(
         // Snapshot before launching: a report must carry the state it was made for, not a later one
         val position = exo.currentPosition
         val paused = !exo.playWhenReady
-        scope.launch { service.reportStart(s, position, paused) }
-        main.removeCallbacks(timer)
-        main.postDelayed(timer, REPORT_MS)
+        if (enabled) {
+            scope.launch { service.reportStart(s, position, paused) }
+            main.removeCallbacks(timer)
+            main.postDelayed(timer, REPORT_MS)
+        }
         return true
     }
 
     fun progress() {
         val s = stream ?: return
-        if (!started || reporting) return
+        if (!enabled || !started || reporting) return
         reporting = true
         // A remote pause and the tick can race: the position and pause state are read together here
         val position = exo.currentPosition
@@ -86,6 +96,14 @@ class ProgressReporter(
     fun stop(positionMs: Long, failed: Boolean = false) {
         val s = stream ?: return
         stream = null
+        if (!enabled) {
+            // Nothing is reported — the position belongs to whatever file was borrowed, not to
+            // the item it would be written against — but a transcode of it still has to be ended
+            if (s.method != PlayMethod.DIRECT_PLAY && s.playSessionId != null) {
+                app.pendingStop = app.reportScope.launch { withContext(NonCancellable) { service.endTranscode(s) } }
+            }
+            return
+        }
         if (started || failed || s.method != PlayMethod.DIRECT_PLAY) {
             app.pendingStop = app.reportScope.launch { withContext(NonCancellable) { service.reportStop(s, positionMs, failed) } }
         }
