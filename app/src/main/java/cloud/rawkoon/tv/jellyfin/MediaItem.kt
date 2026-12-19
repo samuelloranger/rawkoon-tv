@@ -1,11 +1,13 @@
 package cloud.rawkoon.tv.jellyfin
 
+import cloud.rawkoon.tv.data.objects
 import cloud.rawkoon.tv.data.optFloatOrNull
 import cloud.rawkoon.tv.data.optIntOrNull
 import cloud.rawkoon.tv.data.optStringOrNull
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.ImageType
+import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -53,11 +55,20 @@ data class MediaItem(
     val libraryTmdbId: Int? = null,
     /** When the user last played this, in epoch millis, or null when the server doesn't say. */
     val lastPlayedMs: Long? = null,
+    /**
+     * The files this title is held as, when the read that made the item carried them (a title
+     * page's item does; a library row's usually does not — [JellyfinSession.versions] asks).
+     * Empty means unknown, not single-source; more than one is a choice the menus offer.
+     */
+    val versions: List<MediaVersion> = emptyList(),
 ) {
     enum class Kind { MOVIE, SERIES, SEASON, EPISODE, OTHER }
 
     /** What the header names: the show for an episode. */
     val headerTitle: String get() = seriesName ?: title
+
+    /** Whether the server holds this title as more than one file worth choosing between. */
+    val hasMultipleVersions: Boolean get() = versions.size > 1
 
     /** "2026 · 1 h 37 min · CA-14A · ★ 7.3", or "S1 · E3 · Title · 52 min" for an episode. */
     fun metaLine(): String {
@@ -93,6 +104,7 @@ data class MediaItem(
         .put("favorite", favorite).putOpt("media", media?.toJson()).putOpt("childCount", childCount)
         .put("resumeMs", resumeMs).putOpt("tmdb", tmdb?.toJson()).putOpt("libraryTmdbId", libraryTmdbId)
         .putOpt("lastPlayedMs", lastPlayedMs)
+        .put("versions", JSONArray().apply { versions.forEach { put(it.toJson()) } })
 
     companion object {
         fun duration(minutes: Int) = if (minutes >= 60) MediaWords.duration(minutes / 60, minutes % 60) else MediaWords.minutes(minutes)
@@ -126,6 +138,7 @@ data class MediaItem(
                 tmdb = json.optJSONObject("tmdb")?.let(TmdbRef::fromJson),
                 libraryTmdbId = json.optIntOrNull("libraryTmdbId"),
                 lastPlayedMs = if (json.has("lastPlayedMs")) json.optLong("lastPlayedMs") else null,
+                versions = json.objects("versions").map(MediaVersion::fromJson),
             )
         }
 
@@ -181,6 +194,7 @@ data class MediaItem(
                 libraryTmdbId = if (kind == Kind.MOVIE || kind == Kind.SERIES) dto.providerIds?.get("Tmdb")?.toIntOrNull() else null,
                 // Jellyfin sends it in UTC
                 lastPlayedMs = dto.userData?.lastPlayedDate?.toInstant(ZoneOffset.UTC)?.toEpochMilli(),
+                versions = MediaVersion.fromList(dto.mediaSources),
             )
         }
     }

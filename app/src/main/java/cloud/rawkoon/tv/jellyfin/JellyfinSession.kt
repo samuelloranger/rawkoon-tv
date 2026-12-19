@@ -35,6 +35,7 @@ import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.MediaType
 import org.jellyfin.sdk.model.api.UpdateUserItemDataDto
 import org.jellyfin.sdk.model.api.request.GetEpisodesRequest
+import org.jellyfin.sdk.model.api.request.GetItemsRequest
 import org.jellyfin.sdk.model.api.request.GetLatestMediaRequest
 import org.jellyfin.sdk.model.api.request.GetNextUpRequest
 import org.jellyfin.sdk.model.api.request.GetResumeItemsRequest
@@ -278,6 +279,24 @@ class JellyfinSession(context: Context, val profile: Profile) {
 
     /** One library item as it is now: after its artwork changed, its image URLs carry the new tags. */
     suspend fun item(id: String): MediaItem = MediaItem.from(api.libraryApi.getItem(itemId = parseId(id), userId = userId).content, images)
+
+    /**
+     * The files [id] is held as: one read of the item asking for its media sources, like the
+     * trailer read's. A list response leaves them out unless asked, and asking everywhere
+     * would weigh every row down with every file's streams, so only a menu or a title page
+     * that may offer a version choice asks — once, and then the answer is the title's own.
+     */
+    suspend fun versions(id: String): List<MediaVersion> {
+        val dto = api.libraryApi.getItems(
+            GetItemsRequest(
+                userId = userId,
+                ids = listOf(parseId(id)),
+                fields = listOf(ItemFields.MEDIA_SOURCES),
+                limit = 1,
+            ),
+        ).content.items.firstOrNull()
+        return MediaVersion.fromList(dto?.mediaSources)
+    }
 
     /** The artwork of [type] the server's image providers offer for item [id], in the server's order (its language first). */
     suspend fun remoteArt(id: String, type: ImageType): List<RemoteArt> =

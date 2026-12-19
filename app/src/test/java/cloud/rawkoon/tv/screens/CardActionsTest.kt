@@ -1,6 +1,7 @@
 package cloud.rawkoon.tv.screens
 
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.MediaVersion
 import cloud.rawkoon.tv.jellyfin.TmdbRef
 import cloud.rawkoon.tv.screens.CardAction.ADD_FAVORITE
 import cloud.rawkoon.tv.screens.CardAction.ADD_TO_LIST
@@ -11,6 +12,7 @@ import cloud.rawkoon.tv.screens.CardAction.GO_TO_SHOW
 import cloud.rawkoon.tv.screens.CardAction.MARK_UNWATCHED
 import cloud.rawkoon.tv.screens.CardAction.MARK_WATCHED
 import cloud.rawkoon.tv.screens.CardAction.PLAY
+import cloud.rawkoon.tv.screens.CardAction.PLAY_VERSION
 import cloud.rawkoon.tv.screens.CardAction.REMOVE_FAVORITE
 import cloud.rawkoon.tv.screens.CardAction.REMOVE_FROM_LIST
 import cloud.rawkoon.tv.screens.CardAction.RESUME
@@ -85,6 +87,30 @@ class CardActionsTest {
         assertEquals(listOf(MARK_WATCHED, ADD_FAVORITE, GO_TO_SHOW, CHANGE_POSTER), cardActions(item(MediaItem.Kind.SEASON).copy(seriesId = "s"), inList = null, canEditArt = true))
     }
 
+    private fun versions(vararg ids: String) = ids.map { MediaVersion(id = it) }
+
+    @Test
+    fun `a movie held twice offers a version choice, held once it does not`() {
+        assertEquals(
+            listOf(PLAY, PLAY_VERSION, MARK_WATCHED, ADD_FAVORITE),
+            cardActions(item(MediaItem.Kind.MOVIE).copy(versions = versions("a", "b")), inList = null),
+        )
+        assertEquals(
+            listOf(PLAY, MARK_WATCHED, ADD_FAVORITE),
+            cardActions(item(MediaItem.Kind.MOVIE).copy(versions = versions("a")), inList = null),
+        )
+    }
+
+    @Test
+    fun `an episode held twice offers a version choice, a show does not`() {
+        val episode = item(MediaItem.Kind.EPISODE).copy(seriesId = "s", versions = versions("a", "b"))
+        assertEquals(listOf(PLAY, PLAY_VERSION, MARK_WATCHED, ADD_FAVORITE, GO_TO_SHOW), cardActions(episode, inList = null))
+        assertEquals(
+            listOf(MARK_WATCHED, ADD_FAVORITE, ADD_TO_LIST),
+            cardActions(item(MediaItem.Kind.SERIES).copy(versions = versions("a", "b")), inList = false),
+        )
+    }
+
     @Test
     fun `a title with a trailer offers it, a season and an episode do not`() {
         assertEquals(listOf(PLAY, TRAILER, MARK_WATCHED, ADD_FAVORITE), cardActions(item(MediaItem.Kind.MOVIE), inList = null, hasTrailer = true))
@@ -105,6 +131,8 @@ class CardActionsTest {
         val extras = { item: MediaItem, admin: Boolean -> cardActions(item, inList = true, canEditArt = admin).filter { it !in ActionBar.BAR_ACTIONS } }
         assertEquals(emptyList<CardAction>(), extras(item(MediaItem.Kind.MOVIE), false))
         assertEquals(listOf(START_OVER), extras(item(MediaItem.Kind.MOVIE).copy(resumeMs = 60_000), false))
+        // The version choice is the bar's pill's, so "…" does not repeat it
+        assertEquals(emptyList<CardAction>(), extras(item(MediaItem.Kind.MOVIE).copy(versions = versions("a", "b")), false))
         assertEquals(listOf(CHANGE_POSTER, CHANGE_BACKGROUND, CHANGE_LOGO), extras(item(MediaItem.Kind.SERIES), true))
         assertEquals(listOf(GO_TO_SHOW), extras(item(MediaItem.Kind.EPISODE).copy(seriesId = "s"), false))
     }

@@ -6,6 +6,7 @@ import android.view.View
 import android.widget.Toast
 import cloud.rawkoon.tv.R
 import cloud.rawkoon.tv.jellyfin.MediaItem
+import cloud.rawkoon.tv.jellyfin.MediaVersion
 import cloud.rawkoon.tv.jellyfin.Trailer
 import cloud.rawkoon.tv.jellyfin.chooseTrailer
 import cloud.rawkoon.tv.jellyfin.trailers
@@ -17,6 +18,7 @@ import cloud.rawkoon.tv.rawkoon.hasRawkoonSession
 import cloud.rawkoon.tv.rawkoon.rawTmdbImage
 import cloud.rawkoon.tv.rawkoon.rawkoonDiscover
 import cloud.rawkoon.tv.ui.CardMenu
+import cloud.rawkoon.tv.ui.ChoiceDialog
 import cloud.rawkoon.tv.ui.Icon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -24,18 +26,20 @@ import org.jellyfin.sdk.model.api.ImageType
 
 /** What a card's menu can do with its item. */
 enum class CardAction {
-    PLAY, RESUME, START_OVER, TRAILER, MARK_WATCHED, MARK_UNWATCHED, ADD_FAVORITE, REMOVE_FAVORITE, ADD_TO_LIST, REMOVE_FROM_LIST, GO_TO_SHOW,
+    PLAY, RESUME, START_OVER, PLAY_VERSION, TRAILER, MARK_WATCHED, MARK_UNWATCHED, ADD_FAVORITE, REMOVE_FAVORITE, ADD_TO_LIST, REMOVE_FROM_LIST, GO_TO_SHOW,
     CHANGE_POSTER, CHANGE_BACKGROUND, CHANGE_LOGO, ADD_TO_SHELF,
 }
 
 /**
  * The actions a card's menu offers for [item], in order: play or resume (and start over) for what
- * plays on its own, the trailer when [hasTrailer] says the title has one, watched and favorite for
+ * plays on its own, a version choice when [hasVersions] says the title is held as more than one
+ * file, the trailer when [hasTrailer] says the title has one, watched and favorite for
  * anything in the library, "My list" for a movie or a show when [inList] is known (null: no
  * Rawkoon, or no TMDB id), and the show for an episode or a season. With [canEditArt] (a server
  * administrator) a movie or show can change its poster, background and logo, a season its poster;
  * with [canEditShelves] (a Rawkoon administrator) a library movie or show can join a shelf. A TMDB
- * title from Rawkoon is not in the library: only "My list" applies to it.
+ * title from Rawkoon is not in the library: only "My list" applies to it. [hasVersions] defaults
+ * to what the item itself carries; a menu that asked the server separately passes what it learned.
  */
 fun cardActions(
     item: MediaItem,
@@ -43,6 +47,7 @@ fun cardActions(
     canEditArt: Boolean = false,
     canEditShelves: Boolean = false,
     hasTrailer: Boolean = false,
+    hasVersions: Boolean = item.hasMultipleVersions,
 ): List<CardAction> = buildList {
     val list = when (inList) {
         true -> CardAction.REMOVE_FROM_LIST
@@ -63,6 +68,8 @@ fun cardActions(
             add(CardAction.PLAY)
         }
     }
+    // A show's versions are its episodes', so only what plays on its own offers the choice
+    if (hasVersions && (kind == MediaItem.Kind.MOVIE || kind == MediaItem.Kind.EPISODE)) add(CardAction.PLAY_VERSION)
     // A season and an episode have no trailer of their own: the show's is on the show
     if (hasTrailer && (kind == MediaItem.Kind.MOVIE || kind == MediaItem.Kind.SERIES)) add(CardAction.TRAILER)
     add(if (item.played) CardAction.MARK_UNWATCHED else CardAction.MARK_WATCHED)
@@ -122,6 +129,12 @@ class CardMenus(private val screen: RailScreen) {
     /** What each title's trailers are, by item id: a menu asks once per title, then knows whether to offer one. */
     private val trailerCache = mutableMapOf<String, List<Trailer>>()
 
+    /** What each title's versions are, by item id, asked the same way as the trailers. */
+    private val versionsCache = mutableMapOf<String, List<MediaVersion>>()
+
+    /** The version picker, while it is up: Back must close it before the page under it goes back. */
+    private var versionDialog: ChoiceDialog? = null
+
     init {
         // Asked once, ahead of the first long-press: the art entries only show for an administrator
         screen.scope.launch { screen.session.loadCanEditArt() }
@@ -159,12 +172,38 @@ class CardMenus(private val screen: RailScreen) {
     /** Whether [item]'s menu has anything besides [skip]; a page hides its "…" button otherwise. */
     fun offers(item: MediaItem, skip: Set<CardAction>) = cardActions(item, inList = null, canEditArt = screen.session.canEditArt == true).any { it !in skip }
 
-    /** Closes an open menu; true when there was one. */
+    /** Closes an open menu or version picker; true when there was one. */
     fun close(): Boolean {
+        versionDialog?.takeIf { it.isAttachedToWindow }?.let {
+            it.close()
+            return true
+        }
         // One still fading out takes Back too: the page under it must not go back meanwhile
         val open = menu?.takeIf { it.isAttachedToWindow } ?: return false
         open.close()
         return true
+    }
+
+    /**
+     * The version picker over the page: one row per file, the server's first (the default
+     * Play would use) checked, and picking one plays [item] from that file — the chosen id is
+     * what the player asks Jellyfin for, and what its track and quality restarts stay on.
+     * Nothing to choose between, no picker.
+     */
+    fun openVersions(item: MediaItem, versions: List<MediaVersion>) {
+        if (versions.size <= 1) return
+        val choices = versions.mapIndexed { index, version ->
+            version.label().ifBlank { context.getString(R.string.media_version_number, index + 1) } to { play(item, version.id) }
+        }
+        versionDialog = ChoiceDialog(
+            context,
+            context.getString(R.string.play_version),
+            choices,
+            subtitle = item.title.takeIf { it != item.headerTitle },
+        ).also {
+            it.onClosed = { if (versionDialog === it) versionDialog = null }
+            it.open(screen.view)
+        }
     }
 
     private fun open(card: View, item: MediaItem, extras: List<CardMenu.Entry>, changed: Changed, skip: Set<CardAction> = emptySet()) {
@@ -173,14 +212,18 @@ class CardMenus(private val screen: RailScreen) {
         val api = rawkoon()
         val known = key?.let { k -> freshWatchlist()?.let { k in it } }
         val trailers = trailerCache[item.id]
-        val entries = cardActions(item, known, screen.session.canEditArt == true, shelvesAdmin == true, hasTrailer = !trailers.isNullOrEmpty())
-            .filter { it !in skip }.map { entry(it, item, key, changed, trailers.orEmpty(), card) } + extras
+        val versions = versionsCache[item.id] ?: item.versions
+        val entries = cardActions(
+            item, known, screen.session.canEditArt == true, shelvesAdmin == true,
+            hasTrailer = !trailers.isNullOrEmpty(), hasVersions = versions.size > 1,
+        ).filter { it !in skip }.map { entry(it, item, key, changed, trailers.orEmpty(), card, versions) } + extras
         val lookUp = key != null && api != null && known == null
         if (entries.isEmpty() && !lookUp) return
         // A title whose only action is "My list" waits for the list: an empty menu would only flash
         val shown = if (entries.isNotEmpty()) show(card, item, entries) else null
         if (shown != null && screen.session.canEditArt == null) addArtWhenKnown(shown, item, key, changed)
         if (shown != null) addTrailerWhenKnown(shown, item)
+        if (shown != null) addVersionsWhenKnown(shown, item)
         if (!lookUp) return
         val edits = RawkoonHome.watchlistEdits
         screen.scope.launch {
@@ -230,6 +273,29 @@ class CardMenus(private val screen: RailScreen) {
             trailerCache[item.id] = found
             val trailer = chooseTrailer(found) ?: return@launch
             shown.add(CardMenu.Entry(Icon.FILM, screen.string(R.string.title_trailer)) { openTrailer(screen.activity, screen.session, trailer) })
+        }
+    }
+
+    /**
+     * A movie's or an episode's versions cost their own read when the item didn't carry them:
+     * the entry joins the menu once the server says there is more than one file, like the
+     * trailer entry above. A title read once — even read as single-source — is not asked again.
+     */
+    private fun addVersionsWhenKnown(shown: CardMenu, item: MediaItem) {
+        if (item.kind != MediaItem.Kind.MOVIE && item.kind != MediaItem.Kind.EPISODE) return
+        if (item.versions.isNotEmpty() || versionsCache.containsKey(item.id)) return
+        screen.scope.launch {
+            val found = try {
+                screen.session.versions(item.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@launch
+            }
+            versionsCache[item.id] = found
+            if (found.size > 1) {
+                shown.add(CardMenu.Entry(Icon.LAYERS, screen.string(R.string.play_version)) { openVersions(item, found) })
+            }
         }
     }
 
@@ -340,12 +406,14 @@ class CardMenus(private val screen: RailScreen) {
         changed: Changed,
         trailers: List<Trailer> = emptyList(),
         shelfAnchor: View? = null,
+        versions: List<MediaVersion> = item.versions,
     ): CardMenu.Entry {
         fun e(glyph: String, text: Int, run: () -> Unit) = CardMenu.Entry(glyph, screen.string(text), run)
         return when (action) {
             CardAction.PLAY -> e(Icon.PLAY, R.string.play) { play(item) }
             CardAction.RESUME -> e(Icon.PLAY, R.string.resume) { play(item) }
             CardAction.START_OVER -> e(Icon.REWIND, R.string.card_start_over) { play(item.copy(resumeMs = 0, progress = null)) }
+            CardAction.PLAY_VERSION -> e(Icon.LAYERS, R.string.play_version) { openVersions(item, versions) }
             CardAction.TRAILER -> e(Icon.FILM, R.string.title_trailer) {
                 chooseTrailer(trailers)?.let { openTrailer(screen.activity, screen.session, it) }
             }
@@ -363,7 +431,9 @@ class CardMenus(private val screen: RailScreen) {
         }
     }
 
-    private fun play(item: MediaItem) = screen.activity.push(PlayerScreen(screen.activity, screen.session, item))
+    /** Plays [item]; [mediaSourceId] names the version picked for it, null for the server's default. */
+    private fun play(item: MediaItem, mediaSourceId: String? = null) =
+        screen.activity.push(PlayerScreen(screen.activity, screen.session, item, initialMediaSourceId = mediaSourceId))
 
     /** Marking watched clears the resume point on the server: the card loses its bar at once. */
     private fun setPlayed(item: MediaItem, played: Boolean, changed: Changed) {
