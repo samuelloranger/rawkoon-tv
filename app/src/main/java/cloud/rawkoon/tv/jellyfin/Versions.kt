@@ -24,22 +24,21 @@ data class MediaVersion(
     val sizeBytes: Long? = null,
     val bitrateBps: Int? = null,
     val resolution: String? = null,
-    val width: Int? = null,
-    val height: Int? = null,
     val hdr: String? = null,
 ) {
-    /** Whether the video stream carries an HDR format worth naming in the picker. */
-    val isHdr: Boolean get() = hdr != null
-
     /**
      * The picker's label: what tells the versions apart, resolution first — "4K · Dolby
-     * Vision + HDR10+ · Movie.Extended · MKV · 24.1 GB · 38 Mbps". Blank when the server
-     * said nothing that distinguishes it; the caller numbers those.
+     * Vision + HDR10+ · MKV · 24.1 GB · 38 Mbps". The file name rides along only when neither
+     * resolution nor HDR says what sets this file apart (an extended cut's difference from the
+     * theatrical one is in their names, not their specs); file names are long, and leaving it
+     * out when the specs already do the telling keeps container, size and bitrate on the one
+     * line a picker row gets. Blank when the server said nothing that distinguishes it; the
+     * caller numbers those.
      */
     fun label(): String = listOfNotNull(
         resolution,
         hdr,
-        name?.takeIf { it.isNotBlank() },
+        name?.takeIf { it.isNotBlank() && resolution == null && hdr == null },
         container?.trim()?.trimStart('.')?.takeIf { it.isNotBlank() }?.uppercase(Locale.ROOT),
         sizeBytes?.takeIf { it > 0 }?.let { sizeLabel(it) },
         bitrateBps?.takeIf { it > 0 }?.let { bitrateLabel(it) },
@@ -48,8 +47,7 @@ data class MediaVersion(
     fun toJson(): JSONObject = JSONObject()
         .put("id", id).putOpt("name", name).putOpt("container", container)
         .putOpt("sizeBytes", sizeBytes).putOpt("bitrateBps", bitrateBps)
-        .putOpt("resolution", resolution).putOpt("width", width).putOpt("height", height)
-        .putOpt("hdr", hdr)
+        .putOpt("resolution", resolution).putOpt("hdr", hdr)
 
     companion object {
         fun from(source: MediaSourceInfo): MediaVersion {
@@ -61,15 +59,18 @@ data class MediaVersion(
                 sizeBytes = source.size,
                 bitrateBps = source.bitrate ?: video?.bitRate,
                 resolution = resolutionLabel(video?.height),
-                width = video?.width,
-                height = video?.height,
                 hdr = hdrLabel(video),
             )
         }
 
-        /** The compact versions of [sources], in the server's order; a source with no id can never be asked for, so it is left out. */
+        /**
+         * The compact versions of [sources], in the server's order: a source with no id can never
+         * be asked for by id, and a trailer held as a source is the title's trailer, not a version
+         * of the feature to pick between — both are left out.
+         */
         fun fromList(sources: List<MediaSourceInfo>?): List<MediaVersion> =
-            sources.orEmpty().mapNotNull { source -> source.id?.takeIf { it.isNotBlank() }?.let { from(source) } }
+            sources.orEmpty().filterNot(::isTrailerSource)
+                .mapNotNull { source -> source.id?.takeIf { it.isNotBlank() }?.let { from(source) } }
 
         fun fromJson(json: JSONObject): MediaVersion = MediaVersion(
             id = json.optString("id"),
@@ -78,15 +79,10 @@ data class MediaVersion(
             sizeBytes = if (json.has("sizeBytes") && !json.isNull("sizeBytes")) json.optLong("sizeBytes") else null,
             bitrateBps = json.optIntOrNull("bitrateBps"),
             resolution = json.optStringOrNull("resolution"),
-            width = json.optIntOrNull("width"),
-            height = json.optIntOrNull("height"),
             hdr = json.optStringOrNull("hdr"),
         )
     }
 }
-
-/** The version playback falls back to when none was picked: the first the server offers. */
-fun defaultVersion(versions: List<MediaVersion>): MediaVersion? = versions.firstOrNull()
 
 /** "4K", "1080p", "720p" or the app's word for SD, by the video's height; null when it has none. */
 internal fun resolutionLabel(height: Int?): String? = when {

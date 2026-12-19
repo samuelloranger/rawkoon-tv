@@ -86,6 +86,13 @@ class PlayerScreen(
     private val initialAudioIndex: Int? = null,
     private val initialSubtitleIndex: Int? = null,
     private val initialMediaSourceId: String? = null,
+    /**
+     * Whether this playback is the item's own, to be reported and furnished with its chapters
+     * and segments. False when the item is a trailer held as one of its own media sources: the
+     * stream belongs to the feature, so reporting it — or fetching the feature's marks to lay
+     * over the trailer file — would write the trailer's positions onto the feature.
+     */
+    private val reportProgress: Boolean = true,
     queue: PlayQueue? = null,
     private val queueItems: Map<String, MediaItem> = emptyMap(),
 ) : Screen(activity) {
@@ -215,8 +222,9 @@ class PlayerScreen(
         networkRetries = 0
         mainHandler.removeCallbacks(retryPrepare)
         this.startMs = startMs
-        app.lastPlayed = target
+        if (reportProgress) app.lastPlayed = target
         reporter.reset()
+        reporter.enabled = reportProgress
         chrome.resetProgress()
         chrome.showTitle(target) { item === target }
         skipper.hide()
@@ -242,11 +250,15 @@ class PlayerScreen(
                 chrome.nextButton.contentDescription = context.getString(if (upcoming?.isEpisode ?: (queue == null && target.isEpisode)) R.string.next_episode else R.string.next_title)
                 chrome.episodesButton.visibility = if (target.isEpisode && target.seriesId != null) View.VISIBLE else View.GONE
                 chrome.chaptersButton.visibility = View.GONE
-                loadChapters(target)
+                // A borrowed file (a source trailer) wears none of the feature's marks
+                if (reportProgress) loadChapters(target) else {
+                    chapters = emptyList()
+                    chrome.chapterTicks.chapters = emptyList()
+                }
                 // With a queue the next item is already known; without one an episode's next is asked of the server
                 val nextLoad = launch { next = if (queue == null && target.isEpisode) service.nextEpisode(target) else null }
                 launch {
-                    val segments = service.segments(target.id)
+                    val segments = if (reportProgress) service.segments(target.id) else emptyList()
                     // Credits set to skip by themselves need to know whether an episode follows
                     nextLoad.join()
                     skipper.segments = segments

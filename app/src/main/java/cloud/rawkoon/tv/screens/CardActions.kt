@@ -223,7 +223,7 @@ class CardMenus(private val screen: RailScreen) {
         val shown = if (entries.isNotEmpty()) show(card, item, entries) else null
         if (shown != null && screen.session.canEditArt == null) addArtWhenKnown(shown, item, key, changed)
         if (shown != null) addTrailerWhenKnown(shown, item)
-        if (shown != null) addVersionsWhenKnown(shown, item)
+        if (shown != null) addVersionsWhenKnown(shown, item, skip)
         if (!lookUp) return
         val edits = RawkoonHome.watchlistEdits
         screen.scope.launch {
@@ -281,7 +281,9 @@ class CardMenus(private val screen: RailScreen) {
      * the entry joins the menu once the server says there is more than one file, like the
      * trailer entry above. A title read once — even read as single-source — is not asked again.
      */
-    private fun addVersionsWhenKnown(shown: CardMenu, item: MediaItem) {
+    private fun addVersionsWhenKnown(shown: CardMenu, item: MediaItem, skip: Set<CardAction>) {
+        // The skip set is what the page's own buttons already do: the "…" menu never repeats them
+        if (CardAction.PLAY_VERSION in skip) return
         if (item.kind != MediaItem.Kind.MOVIE && item.kind != MediaItem.Kind.EPISODE) return
         if (item.versions.isNotEmpty() || versionsCache.containsKey(item.id)) return
         screen.scope.launch {

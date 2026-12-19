@@ -101,8 +101,6 @@ class VersionsTest {
         supportsExternalStream = false,
     )
 
-    private fun version(id: String, resolution: String? = null) = MediaVersion(id = id, resolution = resolution)
-
     @Test
     fun `resolutions are named by the video height`() {
         assertEquals("4K", resolutionLabel(2160))
@@ -147,10 +145,7 @@ class VersionsTest {
         assertEquals(24L * 1_073_741_824L, mapped.sizeBytes)
         assertEquals(38_000_000, mapped.bitrateBps)
         assertEquals("4K", mapped.resolution)
-        assertEquals(3840, mapped.width)
-        assertEquals(2160, mapped.height)
         assertEquals("Dolby Vision + HDR10+", mapped.hdr)
-        assertTrue(mapped.isHdr)
     }
 
     @Test
@@ -159,24 +154,31 @@ class VersionsTest {
 
         assertEquals("1080p", mapped.resolution)
         assertNull(mapped.hdr)
-        assertFalse(mapped.isHdr)
 
         val bare = MediaVersion.from(source(id = "bare"))
         assertNull(bare.resolution)
-        assertNull(bare.width)
         assertNull(bare.hdr)
     }
 
     @Test
-    fun `the label puts what tells versions apart first`() {
+    fun `the label puts what tells versions apart first, and drops the file name when the specs tell`() {
         val uhd = MediaVersion(
             id = "a", name = "Movie.Extended", container = "mkv", sizeBytes = 24L * 1_073_741_824L,
             bitrateBps = 38_000_000, resolution = "4K", hdr = "Dolby Vision + HDR10+",
         )
-        assertEquals("4K · Dolby Vision + HDR10+ · Movie.Extended · MKV · 24.0 GB · 38 Mbps", uhd.label())
+        // Resolution and HDR already say what sets this file apart: the long name stays out, so
+        // the container, size and bitrate all fit the picker's one line
+        assertEquals("4K · Dolby Vision + HDR10+ · MKV · 24.0 GB · 38 Mbps", uhd.label())
 
         val hd = MediaVersion(id = "b", container = ".mp4", sizeBytes = 6_000_000_000L, bitrateBps = 8_500_000, resolution = "1080p")
         assertEquals("1080p · MP4 · 5.6 GB · 8.5 Mbps", hd.label())
+
+        // With no resolution or HDR to tell versions apart, the name is what differs
+        val named = MediaVersion(
+            id = "n", name = "Movie.Extended", container = "mkv", sizeBytes = 24L * 1_073_741_824L,
+            bitrateBps = 38_000_000,
+        )
+        assertEquals("Movie.Extended · MKV · 24.0 GB · 38 Mbps", named.label())
 
         assertEquals("", MediaVersion(id = "c").label())
     }
@@ -187,14 +189,6 @@ class VersionsTest {
         assertEquals("500 MB", sizeLabel(500L * 1_048_576L))
         assertEquals("38 Mbps", bitrateLabel(38_000_000))
         assertEquals("8.5 Mbps", bitrateLabel(8_500_000))
-    }
-
-    @Test
-    fun `the default version is the first, and there is none without versions`() {
-        val versions = listOf(version("first"), version("second"))
-
-        assertEquals("first", defaultVersion(versions)?.id)
-        assertNull(defaultVersion(emptyList()))
     }
 
     @Test
@@ -234,6 +228,34 @@ class VersionsTest {
     }
 
     @Test
+    fun `a trailer held as a source is not a version of the feature`() {
+        // The trailer is offered as the trailer elsewhere; the version picker must never offer
+        // it as a file of the feature to pick between
+        val versions = MediaVersion.fromList(
+            listOf(
+                source("feature"),
+                source("trailer", name = "Movie-trailer.mp4"),
+                source("feature2", name = "Movie.1080p"),
+            ),
+        )
+        assertEquals(listOf("feature", "feature2"), versions.map { it.id })
+
+        val featureAndTrailer = item(
+            MediaVersion.fromList(
+                listOf(source("feature"), source("trailer", name = "Movie-trailer.mp4")),
+            ),
+        )
+        assertFalse(featureAndTrailer.hasMultipleVersions)
+    }
+
+    @Test
+    fun `a cached trailer version from before the exclusion is dropped on read`() {
+        val cached = item(listOf(MediaVersion(id = "f"), MediaVersion(id = "t", name = "Movie-trailer.mp4")))
+
+        assertEquals(listOf("f"), MediaItem.fromJson(cached.toJson()).versions.map { it.id })
+    }
+
+    @Test
     fun `an item read carries its versions, and they survive the cache`() {
         val dto = BaseItemDto(
             id = UUID.fromString("11111111-1111-1111-1111-111111111111"),
@@ -265,6 +287,11 @@ class VersionsTest {
         assertFalse(isTrailerSource(feature))
         assertTrue(isTrailerSource(trailerSource))
         assertTrue(isTrailerSource(teaser))
+        assertTrue(isTrailerSource(source("spaced", name = "Movie Trailer", path = "/lib/Movie Trailer.mp4")))
+        // The word elsewhere in the name — or only in its folder — makes nothing a trailer:
+        // "Trailer Park Boys" must not have its feature offered as its own trailer
+        assertFalse(isTrailerSource(source("park", name = "Trailer Park Boys: The Movie", path = "/lib/Trailers/Trailer Park Boys.mkv")))
+        assertFalse(isTrailerSource(source("folder", name = "Movie.1080p", path = "/lib/Trailers/Movie.1080p.mkv")))
 
         val trailers = sourceTrailers(parent, listOf(feature, trailerSource, teaser))
 

@@ -261,8 +261,19 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
                 failed = failed,
             ),
         )
-        if (stream.method != PlayMethod.DIRECT_PLAY && stream.playSessionId != null) {
-            // Jellyfin 12 hides this endpoint from OpenAPI, so SDK 1.9 has no generated wrapper.
+        endTranscode(stream)
+    }
+
+    /**
+     * Ends the server's transcode of [stream] so it doesn't keep encoding for nobody; a direct
+     * play has no transcode to end. For a stream nothing is reported against (a trailer held as
+     * a source of its feature, whose stop position would otherwise land on the feature), this
+     * is all that is sent when it ends.
+     */
+    suspend fun endTranscode(stream: Stream) {
+        if (stream.method == PlayMethod.DIRECT_PLAY || stream.playSessionId == null) return
+        // Jellyfin 12 hides this endpoint from OpenAPI, so SDK 1.9 has no generated wrapper.
+        attempt("end transcode") {
             api.delete<Unit>(
                 pathTemplate = "/Videos/ActiveEncodings",
                 queryParameters = mapOf("deviceId" to api.deviceInfo.id, "playSessionId" to stream.playSessionId),

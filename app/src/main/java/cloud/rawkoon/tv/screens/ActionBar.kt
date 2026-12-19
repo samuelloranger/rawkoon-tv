@@ -127,9 +127,11 @@ class ActionBar(private val screen: RailScreen) {
         watched.setOn(item.played)
         favorite.setOn(item.favorite)
         // The pill's choice belongs to its target: a movie's own id, or — for a show, whose item
-        // is the show — not the show's id. Anything else is a stale choice from another title.
+        // is the show — the next episode's. Anything else is a stale choice from another title
+        // (or another episode), and Play would no longer start what the pill offers.
         val target = versionTarget
-        if (target != null && ((item.kind == MediaItem.Kind.SERIES && target.id == item.id) || (item.kind != MediaItem.Kind.SERIES && target.id != item.id))) {
+        val expected = if (item.kind == MediaItem.Kind.SERIES) next?.id else item.id
+        if (target != null && target.id != expected) {
             showVersions(null, emptyList())
         }
         showMore(item)
@@ -256,7 +258,15 @@ class ActionBar(private val screen: RailScreen) {
  */
 internal fun openTrailer(activity: MainActivity, session: JellyfinSession, trailer: Trailer) {
     trailer.local?.let {
-        activity.push(PlayerScreen(activity, session, it, initialMediaSourceId = trailer.mediaSourceId))
+        // A trailer with an item of its own reports like any other playback; one held as a media
+        // source of its feature reports nothing, or its positions would land on the feature
+        activity.push(
+            PlayerScreen(
+                activity, session, it,
+                initialMediaSourceId = trailer.mediaSourceId,
+                reportProgress = trailer.mediaSourceId == null,
+            ),
+        )
         return
     }
     val url = trailer.url ?: return

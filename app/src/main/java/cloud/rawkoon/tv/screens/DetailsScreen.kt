@@ -193,6 +193,10 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // The read failed: if the play target has moved on since, the pill may still be
+                // showing the previous target's choice — hide it rather than offer that stale one
+                val current = if (item.kind == MediaItem.Kind.SERIES) actions.next else item
+                if (current?.id != target.id) actions.showVersions(null, emptyList())
                 return@launch
             }
             val current = if (item.kind == MediaItem.Kind.SERIES) actions.next else item
@@ -328,6 +332,7 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
                 loadVersions(d.item)
                 return@launch
             }
+            val previous = actions.next
             actions.next = try {
                 session.nextEpisode(start.id)
             } catch (e: CancellationException) {
@@ -336,6 +341,9 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
                 // The episode the page had is still the best guess; the next refresh asks again
                 actions.next
             }
+            // A different next episode (or none) makes the pill's choice stale: hide it until the
+            // new target's versions are read, rather than offer the previous episode's files
+            if (actions.next?.id != previous?.id) actions.showVersions(null, emptyList())
             actions.next?.let(::loadVersions)
         }
     }

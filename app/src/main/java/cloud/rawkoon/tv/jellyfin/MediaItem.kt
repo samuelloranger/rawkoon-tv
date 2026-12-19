@@ -138,7 +138,10 @@ data class MediaItem(
                 tmdb = json.optJSONObject("tmdb")?.let(TmdbRef::fromJson),
                 libraryTmdbId = json.optIntOrNull("libraryTmdbId"),
                 lastPlayedMs = if (json.has("lastPlayedMs")) json.optLong("lastPlayedMs") else null,
-                versions = json.objects("versions").map(MediaVersion::fromJson),
+                // A cache written before trailer sources were kept out of the versions may still
+                // carry one: it is the title's trailer, never a version to pick
+                versions = json.objects("versions").map(MediaVersion::fromJson)
+                    .filterNot { it.name?.let(::isTrailerFileName) == true },
             )
         }
 

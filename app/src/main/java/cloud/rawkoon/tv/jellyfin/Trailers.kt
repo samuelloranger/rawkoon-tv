@@ -72,16 +72,29 @@ internal fun playable(parentId: UUID, dto: BaseItemDto): Boolean {
 
 /**
  * Whether [source] is a trailer attached to the title itself: Jellyfin marks no such source, so
- * its name or path saying "trailer" is the tell — a file that says nothing is still offered as a
- * version to play, just not as the trailer.
+ * the file's own name carries the tell — a "trailer" token at the tail of the file name, just
+ * before its extension ("Movie-trailer.mp4", "Movie.trailer.mkv", "Movie Trailer.mp4"). A folder
+ * named Trailers, or a title that merely contains the word ("Trailer Park Boys"), does not make
+ * the feature its own trailer. A file that says nothing is still offered as a version to play,
+ * just not as the trailer.
  */
 internal fun isTrailerSource(source: MediaSourceInfo): Boolean =
-    listOfNotNull(source.name, source.path).any { it.contains("trailer", ignoreCase = true) }
+    listOfNotNull(source.name, source.path).any(::isTrailerFileName)
+
+/** [value] (a source name or a path) names a trailer file: its file name ends in a trailer token. */
+internal fun isTrailerFileName(value: String): Boolean {
+    val file = value.replace('\\', '/').substringAfterLast('/')
+    val withoutExtension = file.substringBeforeLast('.', file)
+    return TRAILER_TAIL.containsMatchIn(file) || TRAILER_TAIL.containsMatchIn(withoutExtension)
+}
+
+private val TRAILER_TAIL = Regex("""(?i)(?:^|[\s.\-_])trailers?[\s\]]*$""")
 
 /**
  * The trailers held as media sources of [item], in the server's order, each played as [item]
  * with its source named and from the start: the title's resume point belongs to the feature,
- * not to its trailer.
+ * not to its trailer — and the player is told to report nothing for it, or the trailer's
+ * positions would be written onto the feature (see `openTrailer`).
  */
 internal fun sourceTrailers(item: MediaItem, sources: List<MediaSourceInfo>?): List<Trailer> {
     val trailer = item.copy(resumeMs = 0, progress = null)
