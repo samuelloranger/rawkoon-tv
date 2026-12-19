@@ -151,6 +151,13 @@ class PlayerScreen(
     /** Where the stream loading now was asked to start. */
     private var startMs = 0L
 
+    /**
+     * Whether the start now playing reports: the screen's flag until a start names its own
+     * decision, then that decision — so a restart (track, quality, transcode) of an item named
+     * over a silent screen keeps reporting, and a source trailer's restarts stay silent.
+     */
+    private var currentReported: Boolean = reportProgress
+
     private val tick = Runnable {
         updateProgress()
         scheduleTick()
@@ -218,9 +225,10 @@ class PlayerScreen(
         direct: Boolean = true,
         reported: Boolean? = null,
     ) {
-        // A start that didn't say (the screen's own item, its track/quality restarts included)
-        // reports as the screen does; one that named its item reports as that item's own playback
-        val reporting = playbackReported(reported, reportProgress)
+        // A start that didn't say inherits the last start's decision (the screen's flag on the
+        // first start); one that named its item reports as that item's own playback
+        val reporting = playbackReported(reported, currentReported)
+        currentReported = reporting
         alignQueue(target)
         item = target
         networkRetries = 0
@@ -793,7 +801,8 @@ class PlayerScreen(
 /**
  * Whether a playback started in the player reports and loads its item's marks: the start's own
  * [reported] when it gave one — a remote "Play on" and a queue switch always report, because
- * that item is its own playback whatever screen it landed on — else the screen's own flag, so a
- * source trailer's screen reports nothing for its trailer, its restarts included.
+ * that item is its own playback whatever screen it landed on — else [inherited], the decision
+ * the previous start settled on (the screen's flag on the first start), so a source trailer's
+ * restarts stay silent and a reported item's restarts keep reporting.
  */
-internal fun playbackReported(reported: Boolean?, screenReports: Boolean): Boolean = reported ?: screenReports
+internal fun playbackReported(reported: Boolean?, inherited: Boolean): Boolean = reported ?: inherited
