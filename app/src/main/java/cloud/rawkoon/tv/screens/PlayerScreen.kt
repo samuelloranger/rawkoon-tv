@@ -216,15 +216,19 @@ class PlayerScreen(
         subtitleIndex: Int? = null,
         mediaSourceId: String? = null,
         direct: Boolean = true,
+        reported: Boolean? = null,
     ) {
+        // A start that didn't say (the screen's own item, its track/quality restarts included)
+        // reports as the screen does; one that named its item reports as that item's own playback
+        val reporting = playbackReported(reported, reportProgress)
         alignQueue(target)
         item = target
         networkRetries = 0
         mainHandler.removeCallbacks(retryPrepare)
         this.startMs = startMs
-        if (reportProgress) app.lastPlayed = target
+        if (reporting) app.lastPlayed = target
         reporter.reset()
-        reporter.enabled = reportProgress
+        reporter.enabled = reporting
         chrome.resetProgress()
         chrome.showTitle(target) { item === target }
         skipper.hide()
@@ -251,14 +255,14 @@ class PlayerScreen(
                 chrome.episodesButton.visibility = if (target.isEpisode && target.seriesId != null) View.VISIBLE else View.GONE
                 chrome.chaptersButton.visibility = View.GONE
                 // A borrowed file (a source trailer) wears none of the feature's marks
-                if (reportProgress) loadChapters(target) else {
+                if (reporting) loadChapters(target) else {
                     chapters = emptyList()
                     chrome.chapterTicks.chapters = emptyList()
                 }
                 // With a queue the next item is already known; without one an episode's next is asked of the server
                 val nextLoad = launch { next = if (queue == null && target.isEpisode) service.nextEpisode(target) else null }
                 launch {
-                    val segments = if (reportProgress) service.segments(target.id) else emptyList()
+                    val segments = if (reporting) service.segments(target.id) else emptyList()
                     // Credits set to skip by themselves need to know whether an episode follows
                     nextLoad.join()
                     skipper.segments = segments
@@ -266,7 +270,12 @@ class PlayerScreen(
                     skipper.update(player.exo.currentPosition)
                     scheduleTick()
                 }
-                launch { scrub.trickplay = service.trickplay(target.id, s.mediaSourceId, context.dp(PlayerChrome.THUMB_W)) }
+                // A borrowed file's trickplay would be the feature's, keyed to another source: none is fetched
+                if (reporting) {
+                    launch { scrub.trickplay = service.trickplay(target.id, s.mediaSourceId, context.dp(PlayerChrome.THUMB_W)) }
+                } else {
+                    scrub.trickplay = null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -298,7 +307,8 @@ class PlayerScreen(
         next = null
         skipper.reset()
         triedTranscode = false
-        start(target, startMs ?: settings.startPosition(target.resumeMs), audio, subtitle, mediaSourceId)
+        // The item named over this player is its own playback, whatever this screen opened on
+        start(target, startMs ?: settings.startPosition(target.resumeMs), audio, subtitle, mediaSourceId, reported = true)
     }
 
     /**
@@ -501,7 +511,8 @@ class PlayerScreen(
         next = null
         skipper.reset()
         triedTranscode = false
-        start(target, settings.startPosition(target.resumeMs))
+        // The next title is its own playback, whatever this screen opened on
+        start(target, settings.startPosition(target.resumeMs), reported = true)
     }
 
     /** Puts the show's episodes over the video, which plays on behind them. */
@@ -778,3 +789,11 @@ class PlayerScreen(
         const val PREFETCH_LEAD_MS = 30_000L
     }
 }
+
+/**
+ * Whether a playback started in the player reports and loads its item's marks: the start's own
+ * [reported] when it gave one — a remote "Play on" and a queue switch always report, because
+ * that item is its own playback whatever screen it landed on — else the screen's own flag, so a
+ * source trailer's screen reports nothing for its trailer, its restarts included.
+ */
+internal fun playbackReported(reported: Boolean?, screenReports: Boolean): Boolean = reported ?: screenReports
