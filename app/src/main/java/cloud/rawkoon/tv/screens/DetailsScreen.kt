@@ -54,6 +54,7 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
     private var showMedia: MediaInfo? = null
     private var loadJob: Job? = null
     private var refreshJob: Job? = null
+    private var versionsJob: Job? = null
 
     /** A queue fetch under way: a second press while it runs opens no second player. */
     private var queueBusy = false
@@ -132,6 +133,8 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             showItem(d.item, d)
             actions.next = next.await()
             actions.bind(d.item)
+            // The files the play target is held as decide whether the bar offers a version choice
+            (if (start.kind == MediaItem.Kind.SERIES) actions.next else d.item)?.let(::loadVersions)
             // A title without one keeps the button hidden rather than opening an empty page
             trailer = chooseTrailer(trailerList.await())
             actions.showTrailer(trailer != null)
@@ -173,6 +176,34 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             } finally {
                 queueBusy = false
             }
+        }
+    }
+
+    /**
+     * The versions of [target] — the item Play starts: a movie itself, a show's next episode —
+     * shown as the bar's "Version" pill when there is more than one. Asked off the page's main
+     * load, like the show's media chips, and dropped when the play target has moved on since.
+     * A failed read simply leaves the pill hidden: Play still plays the default version.
+     */
+    private fun loadVersions(target: MediaItem) {
+        versionsJob?.cancel()
+        versionsJob = scope.launch {
+            val found = try {
+                PlaybackService(context, session).sources(target)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The read failed: if the play target has moved on since, the pill may still be
+                // showing the previous target's choice — hide it rather than offer that stale one
+                val current = if (item.kind == MediaItem.Kind.SERIES) actions.next else item
+                if (current?.id != target.id) actions.showVersions(null, emptyList())
+                return@launch
+            }
+            val current = if (item.kind == MediaItem.Kind.SERIES) actions.next else item
+            if (current?.id != target.id) return@launch
+            val withVersions = current.copy(versions = found)
+            if (item.kind == MediaItem.Kind.SERIES) actions.next = withVersions else item = withVersions
+            actions.showVersions(withVersions, found)
         }
     }
 
@@ -298,8 +329,10 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             actions.bind(d.item)
             if (start.kind != MediaItem.Kind.SERIES) {
                 actions.next = null
+                loadVersions(d.item)
                 return@launch
             }
+            val previous = actions.next
             actions.next = try {
                 session.nextEpisode(start.id)
             } catch (e: CancellationException) {
@@ -308,6 +341,10 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
                 // The episode the page had is still the best guess; the next refresh asks again
                 actions.next
             }
+            // A different next episode (or none) makes the pill's choice stale: hide it until the
+            // new target's versions are read, rather than offer the previous episode's files
+            if (actions.next?.id != previous?.id) actions.showVersions(null, emptyList())
+            actions.next?.let(::loadVersions)
         }
     }
 }

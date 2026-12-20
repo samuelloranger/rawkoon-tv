@@ -10,6 +10,7 @@ import cloud.rawkoon.tv.jellyfin.MediaItem
 import cloud.rawkoon.tv.jellyfin.LibraryQuery
 import cloud.rawkoon.tv.jellyfin.LibrarySort
 import cloud.rawkoon.tv.jellyfin.MediaInfo
+import cloud.rawkoon.tv.jellyfin.MediaVersion
 import cloud.rawkoon.tv.jellyfin.ServerVersionGate
 import cloud.rawkoon.tv.jellyfin.chaptersOf
 import cloud.rawkoon.tv.jellyfin.libraryAll
@@ -37,6 +38,7 @@ import org.jellyfin.sdk.model.api.BaseItemKind
 import org.jellyfin.sdk.model.api.DeviceProfile
 import org.jellyfin.sdk.model.api.ItemFields
 import org.jellyfin.sdk.model.api.MediaSegmentType
+import org.jellyfin.sdk.model.api.MediaSourceInfo
 import org.jellyfin.sdk.model.api.MediaStreamType
 import org.jellyfin.sdk.model.api.PlayMethod
 import org.jellyfin.sdk.model.api.PlaybackInfoDto
@@ -71,6 +73,16 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
             accessToken = session.profile.jellyfinToken,
         )
     }
+
+    /**
+     * The versions [item] is held as: the ones its own read already carried when it has them,
+     * else one read of the item asking for its media sources ([JellyfinSession.versions]).
+     * Asking the server how to play it instead would open a playback session nobody plays, so
+     * a menu that only wants to know whether there is a choice never pays for one; [stream]
+     * still asks, with the picked version's id, when the choice is made.
+     */
+    suspend fun sources(item: MediaItem): List<MediaVersion> =
+        item.versions.takeIf { it.isNotEmpty() } ?: session.versions(item.id)
 
     /**
      * [direct] false asks for a transcode, after a file the TV couldn't play after all. Jellyfin
@@ -111,7 +123,8 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
             ),
         ).content
         response.errorCode?.let { throw PlaybackFailure(it.serialName) }
-        val source = response.mediaSources.firstOrNull() ?: throw PlaybackFailure("NoMediaSource")
+        // The version asked for by id wins over the server's order; no version asked for, the first is the default
+        val source = pickSource(response.mediaSources, mediaSourceId) ?: throw PlaybackFailure("NoMediaSource")
         val (method, url) = when {
             source.supportsDirectPlay -> PlayMethod.DIRECT_PLAY to (
                 source.path?.takeIf { source.isRemote }
@@ -248,8 +261,19 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
                 failed = failed,
             ),
         )
-        if (stream.method != PlayMethod.DIRECT_PLAY && stream.playSessionId != null) {
-            // Jellyfin 12 hides this endpoint from OpenAPI, so SDK 1.9 has no generated wrapper.
+        endTranscode(stream)
+    }
+
+    /**
+     * Ends the server's transcode of [stream] so it doesn't keep encoding for nobody; a direct
+     * play has no transcode to end. For a stream nothing is reported against (a trailer held as
+     * a source of its feature, whose stop position would otherwise land on the feature), this
+     * is all that is sent when it ends.
+     */
+    suspend fun endTranscode(stream: Stream) {
+        if (stream.method == PlayMethod.DIRECT_PLAY || stream.playSessionId == null) return
+        // Jellyfin 12 hides this endpoint from OpenAPI, so SDK 1.9 has no generated wrapper.
+        attempt("end transcode") {
             api.delete<Unit>(
                 pathTemplate = "/Videos/ActiveEncodings",
                 queryParameters = mapOf("deviceId" to api.deviceInfo.id, "playSessionId" to stream.playSessionId),
@@ -471,6 +495,14 @@ class PlaybackService(private val context: Context, private val session: Jellyfi
 }
 
 class PlaybackFailure(val code: String) : Exception(code)
+
+/**
+ * The source to play out of those Jellyfin offered: the one [requestedId] names when it still
+ * offers it (a version picked in a menu, or the one a track/quality restart must stay on),
+ * else the first — which is also the default when nobody picked any version.
+ */
+internal fun pickSource(sources: List<MediaSourceInfo>, requestedId: String?): MediaSourceInfo? =
+    sources.firstOrNull { requestedId != null && it.id == requestedId } ?: sources.firstOrNull()
 
 private val AUDIO_STREAM_INDEX = Regex("[?&]AudioStreamIndex=(\\d+)", RegexOption.IGNORE_CASE)
 

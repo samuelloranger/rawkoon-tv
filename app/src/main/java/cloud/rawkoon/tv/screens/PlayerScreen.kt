@@ -86,6 +86,13 @@ class PlayerScreen(
     private val initialAudioIndex: Int? = null,
     private val initialSubtitleIndex: Int? = null,
     private val initialMediaSourceId: String? = null,
+    /**
+     * Whether this playback is the item's own, to be reported and furnished with its chapters
+     * and segments. False when the item is a trailer held as one of its own media sources: the
+     * stream belongs to the feature, so reporting it — or fetching the feature's marks to lay
+     * over the trailer file — would write the trailer's positions onto the feature.
+     */
+    private val reportProgress: Boolean = true,
     queue: PlayQueue? = null,
     private val queueItems: Map<String, MediaItem> = emptyMap(),
 ) : Screen(activity) {
@@ -143,6 +150,13 @@ class PlayerScreen(
 
     /** Where the stream loading now was asked to start. */
     private var startMs = 0L
+
+    /**
+     * Whether the start now playing reports: the screen's flag until a start names its own
+     * decision, then that decision — so a restart (track, quality, transcode) of an item named
+     * over a silent screen keeps reporting, and a source trailer's restarts stay silent.
+     */
+    private var currentReported: Boolean = reportProgress
 
     private val tick = Runnable {
         updateProgress()
@@ -209,14 +223,20 @@ class PlayerScreen(
         subtitleIndex: Int? = null,
         mediaSourceId: String? = null,
         direct: Boolean = true,
+        reported: Boolean? = null,
     ) {
+        // A start that didn't say inherits the last start's decision (the screen's flag on the
+        // first start); one that named its item reports as that item's own playback
+        val reporting = playbackReported(reported, currentReported)
+        currentReported = reporting
         alignQueue(target)
         item = target
         networkRetries = 0
         mainHandler.removeCallbacks(retryPrepare)
         this.startMs = startMs
-        app.lastPlayed = target
+        if (reporting) app.lastPlayed = target
         reporter.reset()
+        reporter.enabled = reporting
         chrome.resetProgress()
         chrome.showTitle(target) { item === target }
         skipper.hide()
@@ -242,11 +262,15 @@ class PlayerScreen(
                 chrome.nextButton.contentDescription = context.getString(if (upcoming?.isEpisode ?: (queue == null && target.isEpisode)) R.string.next_episode else R.string.next_title)
                 chrome.episodesButton.visibility = if (target.isEpisode && target.seriesId != null) View.VISIBLE else View.GONE
                 chrome.chaptersButton.visibility = View.GONE
-                loadChapters(target)
+                // A borrowed file (a source trailer) wears none of the feature's marks
+                if (reporting) loadChapters(target) else {
+                    chapters = emptyList()
+                    chrome.chapterTicks.chapters = emptyList()
+                }
                 // With a queue the next item is already known; without one an episode's next is asked of the server
                 val nextLoad = launch { next = if (queue == null && target.isEpisode) service.nextEpisode(target) else null }
                 launch {
-                    val segments = service.segments(target.id)
+                    val segments = if (reporting) service.segments(target.id) else emptyList()
                     // Credits set to skip by themselves need to know whether an episode follows
                     nextLoad.join()
                     skipper.segments = segments
@@ -254,7 +278,12 @@ class PlayerScreen(
                     skipper.update(player.exo.currentPosition)
                     scheduleTick()
                 }
-                launch { scrub.trickplay = service.trickplay(target.id, s.mediaSourceId, context.dp(PlayerChrome.THUMB_W)) }
+                // A borrowed file's trickplay would be the feature's, keyed to another source: none is fetched
+                if (reporting) {
+                    launch { scrub.trickplay = service.trickplay(target.id, s.mediaSourceId, context.dp(PlayerChrome.THUMB_W)) }
+                } else {
+                    scrub.trickplay = null
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -286,7 +315,8 @@ class PlayerScreen(
         next = null
         skipper.reset()
         triedTranscode = false
-        start(target, startMs ?: settings.startPosition(target.resumeMs), audio, subtitle, mediaSourceId)
+        // The item named over this player is its own playback, whatever this screen opened on
+        start(target, startMs ?: settings.startPosition(target.resumeMs), audio, subtitle, mediaSourceId, reported = true)
     }
 
     /**
@@ -489,7 +519,8 @@ class PlayerScreen(
         next = null
         skipper.reset()
         triedTranscode = false
-        start(target, settings.startPosition(target.resumeMs))
+        // The next title is its own playback, whatever this screen opened on
+        start(target, settings.startPosition(target.resumeMs), reported = true)
     }
 
     /** Puts the show's episodes over the video, which plays on behind them. */
@@ -766,3 +797,12 @@ class PlayerScreen(
         const val PREFETCH_LEAD_MS = 30_000L
     }
 }
+
+/**
+ * Whether a playback started in the player reports and loads its item's marks: the start's own
+ * [reported] when it gave one — a remote "Play on" and a queue switch always report, because
+ * that item is its own playback whatever screen it landed on — else [inherited], the decision
+ * the previous start settled on (the screen's flag on the first start), so a source trailer's
+ * restarts stay silent and a reported item's restarts keep reporting.
+ */
+internal fun playbackReported(reported: Boolean?, inherited: Boolean): Boolean = reported ?: inherited

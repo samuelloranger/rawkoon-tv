@@ -18,6 +18,13 @@ class TrailersTest {
     }
 
     @Test
+    fun `a trailer held as a media source of the title is chosen over a remote one`() {
+        val remote = Trailer("Official Trailer", url = "https://www.youtube.com/watch?v=abc")
+        val attached = Trailer("Movie.trailer", local = local("Movie").local, mediaSourceId = "t1")
+        assertEquals(attached, chooseTrailer(listOf(remote, attached)))
+    }
+
+    @Test
     fun `without a local file the first remote one is chosen`() {
         val first = Trailer("Official Trailer", url = "https://www.youtube.com/watch?v=abc")
         val second = Trailer("Teaser", url = "https://www.youtube.com/watch?v=def")
