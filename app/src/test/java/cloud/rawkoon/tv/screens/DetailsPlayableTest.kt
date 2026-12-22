@@ -37,4 +37,35 @@ class DetailsPlayableTest {
         assertTrue(detailsPlayable(MediaItem.Kind.OTHER, episodeCount = null, hasNextEpisode = false))
         assertTrue(detailsPlayable(MediaItem.Kind.EPISODE, episodeCount = null, hasNextEpisode = false))
     }
+
+    @Test
+    fun `a loaded show with episodes offers its queue even without a next episode`() {
+        // The regression case: episodes exist but the resume-point read is empty (an empty
+        // first season, a transient failure) — Play all / Shuffle played them before and
+        // must keep doing so, while Play (no episode to start at) stays hidden
+        assertTrue(detailsQueueable(MediaItem.Kind.SERIES, episodeCount = 6, loaded = true))
+        assertFalse(detailsPlayable(MediaItem.Kind.SERIES, episodeCount = 6, hasNextEpisode = false))
+        // The server omits the count: once loaded, the queue is offered all the same
+        assertTrue(detailsQueueable(MediaItem.Kind.SERIES, episodeCount = null, loaded = true))
+    }
+
+    @Test
+    fun `a loaded show with no episodes offers no queue`() {
+        assertFalse(detailsQueueable(MediaItem.Kind.SERIES, episodeCount = 0, loaded = true))
+    }
+
+    @Test
+    fun `a show offers no queue until the first read lands`() {
+        // episodeCount null means unknown before the read, omitted only after it
+        assertFalse(detailsQueueable(MediaItem.Kind.SERIES, episodeCount = null, loaded = false))
+        assertFalse(detailsQueueable(MediaItem.Kind.SERIES, episodeCount = 6, loaded = false))
+    }
+
+    @Test
+    fun `queue pills are for shows and collections only`() {
+        assertTrue(detailsQueueable(MediaItem.Kind.OTHER, episodeCount = null, loaded = false))
+        assertTrue(detailsQueueable(MediaItem.Kind.OTHER, episodeCount = 0, loaded = true))
+        assertFalse(detailsQueueable(MediaItem.Kind.MOVIE, episodeCount = null, loaded = true))
+        assertFalse(detailsQueueable(MediaItem.Kind.EPISODE, episodeCount = null, loaded = true))
+    }
 }

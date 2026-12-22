@@ -148,7 +148,7 @@ class ActionBar(private val screen: RailScreen) {
     private fun showMore(item: MediaItem) {
         val show = screen.cardMenus.offers(item, BAR_ACTIONS)
         // A hidden focused button would hand focus to whatever Android finds first: the main action takes it
-        if (!show && more.hasFocus()) primary.requestFocus()
+        if (!show && more.hasFocus()) entryTarget().requestFocus()
         more.visibility = if (show) View.VISIBLE else View.GONE
     }
 
@@ -171,7 +171,7 @@ class ActionBar(private val screen: RailScreen) {
 
     /** Shows the trailer button only for a title the server has one for. */
     fun showTrailer(has: Boolean) {
-        if (!has && trailer.hasFocus()) primary.requestFocus()
+        if (!has && trailer.hasFocus()) entryTarget().requestFocus()
         trailer.visibility = if (has) View.VISIBLE else View.GONE
     }
 
@@ -183,7 +183,7 @@ class ActionBar(private val screen: RailScreen) {
     fun showVersions(target: MediaItem?, versions: List<MediaVersion>) {
         versionTarget = target?.takeIf { versions.size > 1 }
         versionOptions = if (versionTarget == null) emptyList() else versions
-        if (versionTarget == null && version.hasFocus()) primary.requestFocus()
+        if (versionTarget == null && version.hasFocus()) entryTarget().requestFocus()
         version.visibility = if (versionTarget == null) View.GONE else View.VISIBLE
     }
 
@@ -212,8 +212,8 @@ class ActionBar(private val screen: RailScreen) {
      * action, like the other toggles here.
      */
     fun showQueueActions(playAll: Boolean, shuffle: Boolean) {
-        if (!playAll && this.playAll.hasFocus()) primary.requestFocus()
-        if (!shuffle && this.shuffle.hasFocus()) primary.requestFocus()
+        if (!playAll && this.playAll.hasFocus()) entryTarget().requestFocus()
+        if (!shuffle && this.shuffle.hasFocus()) entryTarget().requestFocus()
         this.playAll.visibility = if (playAll) View.VISIBLE else View.GONE
         this.shuffle.visibility = if (shuffle) View.VISIBLE else View.GONE
     }

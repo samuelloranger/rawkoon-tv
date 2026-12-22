@@ -50,6 +50,8 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
     private var lastDetails: Details? = null
     /** A show's episode total as the last read reported it; null until known, or when the server omits it. */
     private var episodeCount: Int? = null
+    /** Whether a read has landed: until then a null [episodeCount] means unknown, not omitted. */
+    private var playabilityLoaded = false
     /** The trailer the page offers, when the title has one. */
     private var trailer: Trailer? = null
     /** A show's files across its episodes; a movie's file comes with the item. */
@@ -134,6 +136,7 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             val d = details.await()
             showItem(d.item, d)
             episodeCount = d.episodeCount
+            playabilityLoaded = true
             actions.next = next.await()
             actions.bind(d.item)
             updatePlayability()
@@ -154,13 +157,14 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
 
     /**
      * Offers Play, "Play all" and "Shuffle" exactly when there is something to play: a film
-     * always (itself), a show only with episodes behind it, a collection through its titles.
-     * Until the first read lands a show's pills stay hidden, so focus never rests on a Play
-     * that has no episode to start.
+     * always (itself), a show's Play only with an episode to start at, its queue pills once a
+     * read says the show has episodes (the queue plays them all, from wherever it resumes),
+     * a collection through its titles. Until the first read lands a show's pills stay hidden,
+     * so focus never rests on a Play that has no episode to start.
      */
     private fun updatePlayability() {
         val playable = detailsPlayable(item.kind, episodeCount, actions.next != null)
-        val queueable = playable && (item.kind == MediaItem.Kind.SERIES || item.kind == MediaItem.Kind.OTHER)
+        val queueable = detailsQueueable(item.kind, episodeCount, playabilityLoaded)
         actions.showQueueActions(queueable, queueable)
         actions.showPlay(playable)
     }
@@ -346,6 +350,7 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             }
             item = d.item
             episodeCount = d.episodeCount
+            playabilityLoaded = true
             actions.bind(d.item)
             if (start.kind != MediaItem.Kind.SERIES) {
                 actions.next = null
@@ -382,4 +387,18 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
 internal fun detailsPlayable(kind: MediaItem.Kind, episodeCount: Int?, hasNextEpisode: Boolean): Boolean = when (kind) {
     MediaItem.Kind.SERIES -> episodeCount != 0 && hasNextEpisode
     else -> true
+}
+
+/**
+ * Whether a details page may offer "Play all" / "Shuffle": a collection always (its titles),
+ * a show once a read has landed and does not say it has no episodes. Unlike Play (see
+ * [detailsPlayable]) the queue does not need a next episode to start at — it plays the
+ * episode list itself — so a show whose resume-point read comes back empty (an empty first
+ * season, a transient failure) keeps its queue pills. Until the first read lands a null
+ * [episodeCount] is unknown rather than omitted, so a show offers no queue yet.
+ */
+internal fun detailsQueueable(kind: MediaItem.Kind, episodeCount: Int?, loaded: Boolean): Boolean = when (kind) {
+    MediaItem.Kind.SERIES -> loaded && episodeCount != 0
+    MediaItem.Kind.OTHER -> true
+    else -> false
 }
