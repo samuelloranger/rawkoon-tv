@@ -2,8 +2,11 @@ package cloud.rawkoon.tv.playback
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.media3.common.C
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceException
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
 
@@ -39,6 +42,18 @@ internal class TfdtFixer(private val upstream: (ByteArray, Int, Int) -> Int) {
         val count = upstream(buffer, offset, minOf(length.toLong(), passing).toInt())
         if (count > 0) passing -= count
         return count
+    }
+
+    /** Reads and drops the first [count] bytes; false when the stream ends before them. */
+    fun skip(count: Long): Boolean {
+        val scrap = ByteArray(8192)
+        var left = count
+        while (left > 0) {
+            val read = read(scrap, 0, minOf(left, scrap.size.toLong()).toInt())
+            if (read == END) return false
+            left -= read
+        }
+        return true
     }
 
     /** Takes the next box's header, and the whole box when it is a moof; false at the end of the stream. */
@@ -108,9 +123,19 @@ internal class NegativeTfdtDataSource(private val upstream: DataSource) : DataSo
     private var fixer: TfdtFixer? = null
 
     override fun open(dataSpec: DataSpec): Long {
-        // Segments are asked for whole; a range from the middle has no box to start on
-        fixer = if (dataSpec.position == 0L && isTranscodedMp4Segment(dataSpec.uri.path)) TfdtFixer(upstream::read) else null
-        return upstream.open(dataSpec)
+        fixer = null
+        if (!isTranscodedMp4Segment(dataSpec.uri.path)) return upstream.open(dataSpec)
+        // A retried load resumes mid-segment, where there is no box to start on: the segment is read
+        // from its first byte and what the player already has is dropped
+        val from = dataSpec.position
+        val asked = dataSpec.length
+        val length = upstream.open(
+            dataSpec.buildUpon().setPosition(0).setLength(if (asked == C.LENGTH_UNSET.toLong()) asked else from + asked).build(),
+        )
+        val opened = TfdtFixer(upstream::read)
+        if (!opened.skip(from)) throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
+        fixer = opened
+        return if (length == C.LENGTH_UNSET.toLong()) length else length - from
     }
 
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int =

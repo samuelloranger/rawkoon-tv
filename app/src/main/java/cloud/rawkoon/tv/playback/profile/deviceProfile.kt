@@ -490,7 +490,8 @@ fun createDeviceProfile(
 		}
 	}
 
-	// Dolby Vision is not carried by MPEG-TS, so the server takes the fMP4 profile for it
+	// The player sees no Dolby Vision in MPEG-TS, so the server takes the fMP4 profile for it. This
+	// also covers .ts files: they are remuxed to keep Dolby Vision rather than direct played without it
 	if (VideoRangeType.DOVI.serialName in rangeTypesHevc) codecProfile {
 		type = CodecType.VIDEO
 		codec = Codec.Video.HEVC

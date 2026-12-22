@@ -20,7 +20,7 @@ class NegativeTfdtTest {
         // Media bytes that look like a negative tfdt are left alone
         box("mdat", tfdt(-1))
 
-    private fun fixed(input: ByteArray, chunk: Int): ByteArray {
+    private fun fixed(input: ByteArray, chunk: Int, from: Long = 0): ByteArray {
         var at = 0
         val fixer = TfdtFixer { buffer, offset, length ->
             if (at == input.size) return@TfdtFixer -1
@@ -31,6 +31,7 @@ class NegativeTfdtTest {
         }
         val out = ByteArrayOutputStream()
         val buffer = ByteArray(chunk)
+        assertTrue(fixer.skip(from))
         while (true) {
             val count = fixer.read(buffer, 0, buffer.size)
             if (count == -1) return out.toByteArray()
@@ -48,6 +49,14 @@ class NegativeTfdtTest {
         assertArrayEquals(segment(48_000), fixed(segment(48_000), 5))
         val cut = segment(48_000).copyOf(30)
         assertArrayEquals(cut, fixed(cut, 5))
+    }
+
+    @Test
+    fun `a retry that resumes mid-segment still gets the fixed bytes`() {
+        // Inside the moof, past its header and before the negative time
+        for (from in listOf(14, 40, 60)) {
+            assertArrayEquals(segment(0).drop(from).toByteArray(), fixed(segment(-1024), 7, from.toLong()))
+        }
     }
 
     @Test
