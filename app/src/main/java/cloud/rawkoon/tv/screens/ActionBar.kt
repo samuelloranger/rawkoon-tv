@@ -38,7 +38,7 @@ class ActionBar(private val screen: RailScreen) {
 
     /** Coming from above or below, focus lands on the main action rather than the nearest button. */
     val view: LinearLayout = object : EntryRow(context) {
-        override fun entry(): View = primary
+        override fun entry(): View = entryTarget()
 
         override fun requestChildFocus(child: View?, focused: View?) {
             if (!hasFocus()) beforeUse()
@@ -121,6 +121,14 @@ class ActionBar(private val screen: RailScreen) {
         }
     }
 
+    /** Where entering the bar lands: Play when it's shown, else Watched, the first action that remains. */
+    private fun entryTarget(): View = if (primary.isShown) primary else watched
+
+    /** Focuses [entryTarget]: a page whose Play is hidden must not land focus on it. */
+    fun focusEntry() {
+        entryTarget().requestFocus()
+    }
+
     fun bind(item: MediaItem) {
         this.item = item
         primary.label.text = playLabel(item)
@@ -140,7 +148,7 @@ class ActionBar(private val screen: RailScreen) {
     private fun showMore(item: MediaItem) {
         val show = screen.cardMenus.offers(item, BAR_ACTIONS)
         // A hidden focused button would hand focus to whatever Android finds first: the main action takes it
-        if (!show && more.hasFocus()) primary.requestFocus()
+        if (!show && more.hasFocus()) entryTarget().requestFocus()
         more.visibility = if (show) View.VISIBLE else View.GONE
     }
 
@@ -163,7 +171,7 @@ class ActionBar(private val screen: RailScreen) {
 
     /** Shows the trailer button only for a title the server has one for. */
     fun showTrailer(has: Boolean) {
-        if (!has && trailer.hasFocus()) primary.requestFocus()
+        if (!has && trailer.hasFocus()) entryTarget().requestFocus()
         trailer.visibility = if (has) View.VISIBLE else View.GONE
     }
 
@@ -175,8 +183,27 @@ class ActionBar(private val screen: RailScreen) {
     fun showVersions(target: MediaItem?, versions: List<MediaVersion>) {
         versionTarget = target?.takeIf { versions.size > 1 }
         versionOptions = if (versionTarget == null) emptyList() else versions
-        if (versionTarget == null && version.hasFocus()) primary.requestFocus()
+        if (versionTarget == null && version.hasFocus()) entryTarget().requestFocus()
         version.visibility = if (versionTarget == null) View.GONE else View.VISIBLE
+    }
+
+    /**
+     * Shows or hides the Play pill: a page whose title has nothing to play (a show with no
+     * episodes in the library) offers no Play at all, rather than a button that can only fail.
+     * Hiding it takes any version choice with it, and a hidden focused pill hands focus to
+     * Watched, like the other toggles here.
+     */
+    fun showPlay(show: Boolean) {
+        val wasShown = primary.visibility == View.VISIBLE
+        if (!show) {
+            showVersions(null, emptyList())
+            if (primary.hasFocus()) watched.requestFocus()
+        }
+        primary.visibility = if (show) View.VISIBLE else View.GONE
+        // Play appearing after the bar was entered on the fallback (it was hidden while the
+        // page loaded) takes the focus it would have had from the start — unless the viewer
+        // has since moved on to another button
+        if (show && !wasShown && watched.hasFocus()) primary.requestFocus()
     }
 
     /**
@@ -185,8 +212,8 @@ class ActionBar(private val screen: RailScreen) {
      * action, like the other toggles here.
      */
     fun showQueueActions(playAll: Boolean, shuffle: Boolean) {
-        if (!playAll && this.playAll.hasFocus()) primary.requestFocus()
-        if (!shuffle && this.shuffle.hasFocus()) primary.requestFocus()
+        if (!playAll && this.playAll.hasFocus()) entryTarget().requestFocus()
+        if (!shuffle && this.shuffle.hasFocus()) entryTarget().requestFocus()
         this.playAll.visibility = if (playAll) View.VISIBLE else View.GONE
         this.shuffle.visibility = if (shuffle) View.VISIBLE else View.GONE
     }
@@ -196,10 +223,9 @@ class ActionBar(private val screen: RailScreen) {
         beforeUse()
         val current = item ?: return
         val target = if (current.kind == MediaItem.Kind.SERIES) next else current
-        if (target == null) {
-            Toast.makeText(context, R.string.page_error, Toast.LENGTH_SHORT).show()
-            return
-        }
+        // Nothing to play (a show with no episodes): the pill is hidden then, so a press that
+        // still lands here stays silent rather than reporting the page as broken
+        if (target == null) return
         screen.activity.push(PlayerScreen(screen.activity, screen.session, target))
     }
 

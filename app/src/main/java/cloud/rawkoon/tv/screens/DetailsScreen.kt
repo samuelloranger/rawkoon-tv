@@ -48,6 +48,10 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
     private var item = start
     /** What the last read said: the genres and studio its chips and tags are worded with. */
     private var lastDetails: Details? = null
+    /** A show's episode total as the last read reported it; null until known, or when the server omits it. */
+    private var episodeCount: Int? = null
+    /** Whether a read has landed: until then a null [episodeCount] means unknown, not omitted. */
+    private var playabilityLoaded = false
     /** The trailer the page offers, when the title has one. */
     private var trailer: Trailer? = null
     /** A show's files across its episodes; a movie's file comes with the item. */
@@ -72,9 +76,9 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
         actions.onTrailer = { trailer?.let { openTrailer(activity, session, it) } }
         actions.onPlayAll = { playQueue(shuffled = false) }
         actions.onShuffle = { playQueue(shuffled = true) }
-        // A show plays through its episodes and a collection through its titles; a film is one item already
-        val hasList = start.kind == MediaItem.Kind.SERIES || start.kind == MediaItem.Kind.OTHER
-        actions.showQueueActions(hasList, hasList)
+        // Play and its queue pills wait until the read says whether there is anything to play:
+        // a show with no episodes in the library never offers them (see [updatePlayability])
+        updatePlayability()
         // New artwork from "…" shows on the page at once; the toggles leave the image URLs alone
         actions.onChanged = { id, change ->
             if (id == item.id) {
@@ -131,8 +135,11 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             val trailerList = async { runCatching { session.trailers(start.id) }.getOrDefault(emptyList()) }
             val d = details.await()
             showItem(d.item, d)
+            episodeCount = d.episodeCount
+            playabilityLoaded = true
             actions.next = next.await()
             actions.bind(d.item)
+            updatePlayability()
             // The files the play target is held as decide whether the bar offers a version choice
             (if (start.kind == MediaItem.Kind.SERIES) actions.next else d.item)?.let(::loadVersions)
             // A title without one keeps the button hidden rather than opening an empty page
@@ -146,6 +153,20 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             showMedia = runCatching { session.showMedia(start.id) }.getOrNull() ?: return@launchLoading
             block.setMeta(metaChips(d.item, d))
         }
+    }
+
+    /**
+     * Offers Play, "Play all" and "Shuffle" exactly when there is something to play: a film
+     * always (itself), a show's Play only with an episode to start at, its queue pills once a
+     * read says the show has episodes (the queue plays them all, from wherever it resumes),
+     * a collection through its titles. Until the first read lands a show's pills stay hidden,
+     * so focus never rests on a Play that has no episode to start.
+     */
+    private fun updatePlayability() {
+        val playable = detailsPlayable(item.kind, episodeCount, actions.next != null)
+        val queueable = detailsQueueable(item.kind, episodeCount, playabilityLoaded)
+        actions.showQueueActions(queueable, queueable)
+        actions.showPlay(playable)
     }
 
     /**
@@ -166,7 +187,9 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
                     service.expandPlayable(listOf(current)) to null
                 }
                 val bundle = buildPlayQueue(items, shuffled, startId = if (shuffled) null else startId)
-                if (bundle == null) toastPageError() else {
+                // An empty queue is nothing to play, not a broken page: the pills are hidden
+                // then, so a press that still lands here stays silent
+                if (bundle != null) {
                     activity.push(PlayerScreen(activity, session, bundle.startItem, queue = bundle.queue, queueItems = bundle.itemsById))
                 }
             } catch (e: CancellationException) {
@@ -296,7 +319,7 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
     }
 
     override fun focusDefault() {
-        actions.primary.requestFocus()
+        actions.focusEntry()
     }
 
     /** Back from the player: the progress and the episode to play next have changed. */
@@ -326,9 +349,12 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
                 return@launch
             }
             item = d.item
+            episodeCount = d.episodeCount
+            playabilityLoaded = true
             actions.bind(d.item)
             if (start.kind != MediaItem.Kind.SERIES) {
                 actions.next = null
+                updatePlayability()
                 loadVersions(d.item)
                 return@launch
             }
@@ -344,7 +370,35 @@ class DetailsScreen(activity: MainActivity, session: JellyfinSession, private va
             // A different next episode (or none) makes the pill's choice stale: hide it until the
             // new target's versions are read, rather than offer the previous episode's files
             if (actions.next?.id != previous?.id) actions.showVersions(null, emptyList())
+            updatePlayability()
             actions.next?.let(::loadVersions)
         }
     }
+}
+
+/**
+ * Whether a details page has anything to play, and so may offer Play: a film (and anything
+ * that is not a show) plays itself, while a show needs an episode to start at — the resume
+ * point [hasNextEpisode] — and a count that does not say there are none. A show watched to
+ * its end still has a next episode (its first, to start over), so this stays true for it;
+ * only a show with no episodes in the library, or one whose next episode is not known yet,
+ * offers no Play.
+ */
+internal fun detailsPlayable(kind: MediaItem.Kind, episodeCount: Int?, hasNextEpisode: Boolean): Boolean = when (kind) {
+    MediaItem.Kind.SERIES -> episodeCount != 0 && hasNextEpisode
+    else -> true
+}
+
+/**
+ * Whether a details page may offer "Play all" / "Shuffle": a collection always (its titles),
+ * a show once a read has landed and does not say it has no episodes. Unlike Play (see
+ * [detailsPlayable]) the queue does not need a next episode to start at — it plays the
+ * episode list itself — so a show whose resume-point read comes back empty (an empty first
+ * season, a transient failure) keeps its queue pills. Until the first read lands a null
+ * [episodeCount] is unknown rather than omitted, so a show offers no queue yet.
+ */
+internal fun detailsQueueable(kind: MediaItem.Kind, episodeCount: Int?, loaded: Boolean): Boolean = when (kind) {
+    MediaItem.Kind.SERIES -> loaded && episodeCount != 0
+    MediaItem.Kind.OTHER -> true
+    else -> false
 }
