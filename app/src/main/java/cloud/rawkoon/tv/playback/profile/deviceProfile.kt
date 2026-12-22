@@ -12,6 +12,7 @@ import org.jellyfin.sdk.model.api.EncodingContext
 import org.jellyfin.sdk.model.api.MediaStreamProtocol
 import org.jellyfin.sdk.model.api.ProfileConditionValue
 import org.jellyfin.sdk.model.api.SubtitleDeliveryMethod
+import org.jellyfin.sdk.model.api.VideoRangeType
 import org.jellyfin.sdk.model.deviceprofile.DeviceProfileBuilder
 import org.jellyfin.sdk.model.deviceprofile.buildDeviceProfile
 
@@ -41,6 +42,26 @@ private val supportedAudioCodecs = arrayOf(
 	Codec.Audio.PCM_S24LE,
 	Codec.Audio.TRUEHD,
 	Codec.Audio.VORBIS,
+)
+
+// The server drops any other audio codec from an HLS transcode of that container
+private val hlsMpegTsAudioCodecs = arrayOf(
+	Codec.Audio.AAC,
+	Codec.Audio.AC3,
+	Codec.Audio.EAC3,
+	Codec.Audio.MP3,
+)
+
+// No TrueHD: media3 plays it from fMP4 with a broken audio clock (androidx/media#1519)
+private val hlsFmp4AudioCodecs = arrayOf(
+	Codec.Audio.AAC,
+	Codec.Audio.AC3,
+	Codec.Audio.EAC3,
+	Codec.Audio.MP3,
+	Codec.Audio.ALAC,
+	Codec.Audio.FLAC,
+	Codec.Audio.OPUS,
+	Codec.Audio.DTS,
 )
 
 /**
@@ -149,7 +170,24 @@ fun createDeviceProfile(
 		if (supportsHevc) videoCodec(Codec.Video.HEVC)
 		videoCodec(Codec.Video.H264)
 
-		audioCodec(*allowedAudioCodecs)
+		audioCodec(*hlsMpegTsAudioCodecs.filter(allowedAudioCodecs::contains).toTypedArray())
+
+		copyTimestamps = false
+		enableSubtitlesInManifest = true
+	}
+
+	// Second, so the server only picks it when TS can't carry the stream: Dolby Vision, DTS, FLAC
+	transcodingProfile {
+		type = DlnaProfileType.VIDEO
+		context = EncodingContext.STREAMING
+
+		container = Codec.Container.MP4
+		protocol = MediaStreamProtocol.HLS
+
+		if (supportsHevc) videoCodec(Codec.Video.HEVC)
+		videoCodec(Codec.Video.H264)
+
+		audioCodec(*hlsFmp4AudioCodecs.filter(allowedAudioCodecs::contains).toTypedArray())
 
 		copyTimestamps = false
 		enableSubtitlesInManifest = true
@@ -419,48 +457,47 @@ fun createDeviceProfile(
 		}
 	}
 
-	/// HDR exclude list
+	/// HDR range types
 
-	val unsupportedRangeTypesAv1 = unsupportedAv1RangeTypes(
-		jellyfinTenEleven, supportsAV1DolbyVision, supportsAV1HDR10, supportsAV1HDR10Plus,
+	// The server offers a Dolby Vision stream copy only when the range types it may send are listed
+	val rangeTypesAv1 = supportedRangeTypes(
+		unsupportedAv1RangeTypes(jellyfinTenEleven, supportsAV1DolbyVision, supportsAV1HDR10, supportsAV1HDR10Plus),
 	)
-	val unsupportedRangeTypesHevc = unsupportedHevcRangeTypes(
-		jellyfinTenEleven, supportsHevcDolbyVision, supportsHevcDolbyVisionEL, supportsHevcHDR10, supportsHevcHDR10Plus,
-		KnownDefects.hevcDoviHdr10PlusBug,
+	val rangeTypesHevc = supportedRangeTypes(
+		unsupportedHevcRangeTypes(
+			jellyfinTenEleven, supportsHevcDolbyVision, supportsHevcDolbyVisionEL, supportsHevcHDR10, supportsHevcHDR10Plus,
+			KnownDefects.hevcDoviHdr10PlusBug,
+		),
 	)
 
-	// Display
-	// Note: The codec profiles use a workaround to create correct behavior
-	// The notEquals condition will always fail the ConditionProcessor test in the server so we use applyConditions to only have the codec
-	// profile be active when the media in question uses one of the unsupported range types. The server will then use the value of the
-	// notEquals in the StreamBuilder to create a correct transcode pipeline
-
-	// Codecs
 	// AV1
-	if (unsupportedRangeTypesAv1.isNotEmpty()) codecProfile {
+	codecProfile {
 		type = CodecType.VIDEO
 		codec = Codec.Video.AV1
 
 		conditions {
-			ProfileConditionValue.VIDEO_RANGE_TYPE notEquals unsupportedRangeTypesAv1.joinToString("|")
-		}
-
-		applyConditions {
-			ProfileConditionValue.VIDEO_RANGE_TYPE inCollection unsupportedRangeTypesAv1
+			ProfileConditionValue.VIDEO_RANGE_TYPE inCollection rangeTypesAv1
 		}
 	}
 
 	// HEVC
-	if (unsupportedRangeTypesHevc.isNotEmpty()) codecProfile {
+	codecProfile {
 		type = CodecType.VIDEO
 		codec = Codec.Video.HEVC
 
 		conditions {
-			ProfileConditionValue.VIDEO_RANGE_TYPE notEquals unsupportedRangeTypesHevc.joinToString("|")
+			ProfileConditionValue.VIDEO_RANGE_TYPE inCollection rangeTypesHevc
 		}
+	}
 
-		applyConditions {
-			ProfileConditionValue.VIDEO_RANGE_TYPE inCollection unsupportedRangeTypesHevc
+	// Dolby Vision is not carried by MPEG-TS, so the server takes the fMP4 profile for it
+	if (VideoRangeType.DOVI.serialName in rangeTypesHevc) codecProfile {
+		type = CodecType.VIDEO
+		codec = Codec.Video.HEVC
+		container = Codec.Container.TS
+
+		conditions {
+			ProfileConditionValue.VIDEO_RANGE_TYPE inCollection withoutDolbyVision(rangeTypesHevc)
 		}
 	}
 

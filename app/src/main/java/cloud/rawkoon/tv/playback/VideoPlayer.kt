@@ -68,7 +68,8 @@ class VideoPlayer(context: Context, authorization: String, serverUrl: String?, s
             .setConstantBitrateSeekingEnabled(true)
             .setConstantBitrateSeekingAlwaysEnabled(true)
         val assParsers = assHandler?.let(::AssSubtitleParserFactory)
-        val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory(DefaultDataSource.Factory(context, http)) { spec ->
+        val segments = DefaultDataSource.Factory(context, http)
+        val sources = DefaultMediaSourceFactory(ResolvingDataSource.Factory({ NegativeTfdtDataSource(segments.createDataSource()) }) { spec ->
             // Only requests addressed to Jellyfin carry the token (a remote direct-play URL does not); a redirect off Jellyfin still re-sends it
             if (sendsAuthorization(serverUrl, spec.uri.toString())) spec.withAdditionalHeaders(mapOf("Authorization" to authorization)) else spec
         }, if (assHandler != null && assParsers != null) extractors.withAssMkvSupport(assParsers, assHandler) else extractors)
@@ -82,7 +83,12 @@ class VideoPlayer(context: Context, authorization: String, serverUrl: String?, s
             .setRenderersFactory(assHandler?.let(renderers::withAssSupport) ?: renderers)
             .setTrackSelectorFactory { ctx ->
                 DefaultTrackSelector(ctx).apply {
-                    parameters = buildUponParameters().setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true).build()
+                    parameters = buildUponParameters()
+                        .setAllowInvalidateSelectionsOnRendererCapabilitiesChange(true)
+                        // Jellyfin lists an SDR re-encode beside an HDR stream copy at the same bitrate, and Media3 1.11
+                        // may take it (androidx/media#3135): prefer Dolby Vision, then HEVC, over H.264
+                        .setPreferredVideoMimeTypes(MimeTypes.VIDEO_DOLBY_VISION, MimeTypes.VIDEO_H265)
+                        .build()
                 }
             }
         // One load control for both, so their buffers share the budget this device's heap allows

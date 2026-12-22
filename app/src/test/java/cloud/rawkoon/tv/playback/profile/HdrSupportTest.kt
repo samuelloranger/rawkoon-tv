@@ -80,4 +80,19 @@ class HdrSupportTest {
         assertFalse(supportsDoviProfile7(reported = false, unreported = true, dolbyVision = true, main10 = true, hdr10 = false))
         assertFalse(supportsDoviProfile7(reported = false, unreported = false, dolbyVision = true, main10 = true, hdr10 = true))
     }
+
+    @Test
+    fun `the supported range types are the known ones not ruled out`() {
+        val supported = supportedRangeTypes(setOf("HDR10Plus", "DOVIWithEL"))
+        assertTrue(listOf("SDR", "HDR10", "DOVI", "DOVIWithHDR10").all { it in supported })
+        assertFalse(listOf("HDR10Plus", "DOVIWithEL", "Unknown").any { it in supported })
+    }
+
+    @Test
+    fun `an MPEG-TS stream takes every supported type but Dolby Vision`() {
+        assertEquals(
+            listOf("SDR", "HDR10", "HLG"),
+            withoutDolbyVision(listOf("SDR", "HDR10", "HLG", "DOVI", "DOVIWithHDR10", "DOVIInvalid")),
+        )
+    }
 }

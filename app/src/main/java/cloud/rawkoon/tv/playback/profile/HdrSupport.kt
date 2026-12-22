@@ -70,3 +70,10 @@ fun unsupportedHevcRangeTypes(
 		add("DOVIWithELHDR10Plus")
 	}
 }
+
+/** What the server may direct play or stream copy: every known range type that is not [unsupported]. */
+fun supportedRangeTypes(unsupported: Set<String>): List<String> =
+	VideoRangeType.entries.filter { it != VideoRangeType.UNKNOWN }.map { it.serialName } - unsupported
+
+/** The range types of [supported] an MPEG-TS stream can carry: the player sees no Dolby Vision in one. */
+fun withoutDolbyVision(supported: List<String>): List<String> = supported.filterNot { it.startsWith("DOVI") }
