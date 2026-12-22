@@ -38,7 +38,7 @@ class ActionBar(private val screen: RailScreen) {
 
     /** Coming from above or below, focus lands on the main action rather than the nearest button. */
     val view: LinearLayout = object : EntryRow(context) {
-        override fun entry(): View = primary
+        override fun entry(): View = entryTarget()
 
         override fun requestChildFocus(child: View?, focused: View?) {
             if (!hasFocus()) beforeUse()
@@ -121,6 +121,14 @@ class ActionBar(private val screen: RailScreen) {
         }
     }
 
+    /** Where entering the bar lands: Play when it's shown, else Watched, the first action that remains. */
+    private fun entryTarget(): View = if (primary.isShown) primary else watched
+
+    /** Focuses [entryTarget]: a page whose Play is hidden must not land focus on it. */
+    fun focusEntry() {
+        entryTarget().requestFocus()
+    }
+
     fun bind(item: MediaItem) {
         this.item = item
         primary.label.text = playLabel(item)
@@ -180,6 +188,25 @@ class ActionBar(private val screen: RailScreen) {
     }
 
     /**
+     * Shows or hides the Play pill: a page whose title has nothing to play (a show with no
+     * episodes in the library) offers no Play at all, rather than a button that can only fail.
+     * Hiding it takes any version choice with it, and a hidden focused pill hands focus to
+     * Watched, like the other toggles here.
+     */
+    fun showPlay(show: Boolean) {
+        val wasShown = primary.visibility == View.VISIBLE
+        if (!show) {
+            showVersions(null, emptyList())
+            if (primary.hasFocus()) watched.requestFocus()
+        }
+        primary.visibility = if (show) View.VISIBLE else View.GONE
+        // Play appearing after the bar was entered on the fallback (it was hidden while the
+        // page loaded) takes the focus it would have had from the start — unless the viewer
+        // has since moved on to another button
+        if (show && !wasShown && watched.hasFocus()) primary.requestFocus()
+    }
+
+    /**
      * Shows the "Play all" and "Shuffle" pills when the page behind the bar has a list to play
      * through (a show's episodes, a season's). A hidden focused pill hands focus to the main
      * action, like the other toggles here.
@@ -196,10 +223,9 @@ class ActionBar(private val screen: RailScreen) {
         beforeUse()
         val current = item ?: return
         val target = if (current.kind == MediaItem.Kind.SERIES) next else current
-        if (target == null) {
-            Toast.makeText(context, R.string.page_error, Toast.LENGTH_SHORT).show()
-            return
-        }
+        // Nothing to play (a show with no episodes): the pill is hidden then, so a press that
+        // still lands here stays silent rather than reporting the page as broken
+        if (target == null) return
         screen.activity.push(PlayerScreen(screen.activity, screen.session, target))
     }
 
