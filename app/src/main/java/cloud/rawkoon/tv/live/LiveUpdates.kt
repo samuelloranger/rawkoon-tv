@@ -6,6 +6,9 @@ import cloud.rawkoon.tv.playback.RemoteCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -14,8 +17,11 @@ import kotlinx.coroutines.launch
 import org.jellyfin.sdk.api.sockets.subscribe
 import org.jellyfin.sdk.api.sockets.subscribeGeneralCommands
 import org.jellyfin.sdk.api.sockets.subscribePlayStateCommands
+import org.jellyfin.sdk.api.sockets.subscribeSyncPlayCommands
 import org.jellyfin.sdk.model.api.LibraryChangedMessage
 import org.jellyfin.sdk.model.api.PlayMessage
+import org.jellyfin.sdk.model.api.SendCommandType
+import org.jellyfin.sdk.model.api.SyncPlayGroupUpdateMessage
 import org.jellyfin.sdk.model.api.UserDataChangedMessage
 
 /**
@@ -50,8 +56,9 @@ class LiveUpdates(
         listening = scope.launch {
             try {
                 merge(
-                    sockets.subscribe<UserDataChangedMessage>().filter { it.data.concerns(session.userId) }.map { LiveKind.USER_DATA },
-                    sockets.subscribe<LibraryChangedMessage>().filter { it.data.concernsLibrary() }.map { LiveKind.LIBRARY },
+                    sockets.subscribe<UserDataChangedMessage>().bufferedUnlimited().filter { it.data.concerns(session.userId) }.map { LiveKind.USER_DATA },
+                    sockets.subscribe<LibraryChangedMessage>().bufferedUnlimited().filter { it.data.concernsLibrary() }.map { LiveKind.LIBRARY },
+                    sockets.subscribe<SyncPlayGroupUpdateMessage>().bufferedUnlimited().map { LiveKind.SYNCPLAY },
                 ).collect(feed::post)
             } catch (e: CancellationException) {
                 throw e
@@ -63,9 +70,11 @@ class LiveUpdates(
         commands = scope.launch {
             try {
                 merge(
-                    sockets.subscribePlayStateCommands(RemoteCapabilities.playstateCommands),
-                    sockets.subscribeGeneralCommands(RemoteCapabilities.generalCommands.toSet()),
-                    sockets.subscribe<PlayMessage>(),
+                    sockets.subscribePlayStateCommands(RemoteCapabilities.playstateCommands).bufferedUnlimited(),
+                    sockets.subscribeGeneralCommands(RemoteCapabilities.generalCommands.toSet()).bufferedUnlimited(),
+                    sockets.subscribe<PlayMessage>().bufferedUnlimited(),
+                    sockets.subscribeSyncPlayCommands(SendCommandType.entries.toSet()).bufferedUnlimited(),
+                    sockets.subscribe<SyncPlayGroupUpdateMessage>().bufferedUnlimited(),
                 ).mapNotNull { it.toRemoteCommand() }.collect { deliverCommand(remoteKey, it) }
             } catch (e: CancellationException) {
                 throw e
@@ -89,3 +98,14 @@ class LiveUpdates(
         const val TAG = "LiveUpdates"
     }
 }
+
+/**
+ * Queues upstream emissions without bound, so the collector parked on the SDK's shared socket flow
+ * is never busy processing the previous message when the next arrives. The SDK shares its socket as
+ * a replay-0 [kotlinx.coroutines.flow.SharedFlow] with no extra buffer: a collector that is still
+ * handling one message (delivering a command can seek the player) is not parked to receive the
+ * next, and a back-to-back pair such as SyncPlay PlayQueue + StateUpdate loses the first. Buffering
+ * each subscription before the merge keeps a dedicated collector parked on the shared flow while
+ * delivery runs on the main scope, in order.
+ */
+internal fun <T> Flow<T>.bufferedUnlimited(): Flow<T> = buffer(Channel.UNLIMITED)

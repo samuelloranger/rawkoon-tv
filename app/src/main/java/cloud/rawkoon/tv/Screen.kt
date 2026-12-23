@@ -122,7 +122,14 @@ abstract class Screen(val activity: MainActivity) {
      * handled here, so volume, Home, search and Back work on every page; the player handles the rest.
      */
     open fun onRemoteCommand(command: RemoteCommand) {
-        if (command is RemoteCommand.General) onGeneralCommand(command.command)
+        when (command) {
+            is RemoteCommand.General -> onGeneralCommand(command.command)
+            // Membership and playlist state live in the shared controller, whichever page is up;
+            // the player (which knows its position) handles these itself before reaching here.
+            is RemoteCommand.SyncPlayGroup -> app.syncPlay.onGroupUpdate(command.update, System.currentTimeMillis())
+            is RemoteCommand.SyncPlayCommand -> app.syncPlay.onCommand(command.command, System.currentTimeMillis())
+            else -> {}
+        }
     }
 
     /** The keys a remote can press on any page; sent by another Jellyfin app, not by the TV remote. */

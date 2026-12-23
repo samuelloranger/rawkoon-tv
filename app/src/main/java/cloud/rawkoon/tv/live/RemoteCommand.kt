@@ -3,12 +3,16 @@ package cloud.rawkoon.tv.live
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import org.jellyfin.sdk.model.api.GeneralCommand
 import org.jellyfin.sdk.model.api.GeneralCommandMessage
+import org.jellyfin.sdk.model.api.GroupUpdate
 import org.jellyfin.sdk.model.api.OutboundWebSocketMessage
 import org.jellyfin.sdk.model.api.PlayCommand
 import org.jellyfin.sdk.model.api.PlayMessage
 import org.jellyfin.sdk.model.api.PlayRequest
 import org.jellyfin.sdk.model.api.PlaystateMessage
 import org.jellyfin.sdk.model.api.PlaystateRequest
+import org.jellyfin.sdk.model.api.SendCommand
+import org.jellyfin.sdk.model.api.SyncPlayCommandMessage
+import org.jellyfin.sdk.model.api.SyncPlayGroupUpdateMessage
 
 /**
  * What another Jellyfin app asked this TV to do over the socket: change the playstate of what it
@@ -19,6 +23,12 @@ sealed interface RemoteCommand {
     data class Playstate(val request: PlaystateRequest) : RemoteCommand
     data class General(val command: GeneralCommand) : RemoteCommand
     data class Play(val request: PlayRequest) : RemoteCommand
+
+    /** A SyncPlay group member's play/pause/seek/stop, timed by the server for everyone. */
+    data class SyncPlayCommand(val command: SendCommand) : RemoteCommand
+
+    /** Someone joined or left, the group paused, or its playlist moved to another item. */
+    data class SyncPlayGroup(val update: GroupUpdate) : RemoteCommand
 }
 
 /**
@@ -54,6 +64,8 @@ fun OutboundWebSocketMessage.toRemoteCommand(): RemoteCommand? = when (this) {
     is PlaystateMessage -> data?.let(RemoteCommand::Playstate)
     is GeneralCommandMessage -> data?.let(RemoteCommand::General)
     is PlayMessage -> data?.let(RemoteCommand::Play)
+    is SyncPlayCommandMessage -> data?.let(RemoteCommand::SyncPlayCommand)
+    is SyncPlayGroupUpdateMessage -> data?.let(RemoteCommand::SyncPlayGroup)
     else -> null
 }
 

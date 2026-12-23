@@ -288,4 +288,28 @@
     <string name="setting_licences">Licences open source</string>
     <string name="licence_app">RawkoonTV</string>
     <string name="licence_uses">Construit avec</string>
+
+    <!-- SyncPlay groups -->
+    <string name="syncplay_title">Regarder ensemble</string>
+    <string name="syncplay_create">Créer un groupe</string>
+    <string name="syncplay_leave">Quitter le groupe</string>
+    <string name="syncplay_refresh">Actualiser</string>
+    <string name="syncplay_no_groups">Aucun groupe ouvert pour l’instant. Crée-en un, ou demande à quelqu’un d’en lancer un, puis actualise.</string>
+    <string name="syncplay_loading">Recherche de groupes…</string>
+    <string name="syncplay_in_group">Dans « %1$s » · %2$d participant(s)</string>
+    <string name="syncplay_watching_with">Devant l’écran ensemble · %1$d</string>
+    <string name="syncplay_watching">Regarde ensemble</string>
+    <string name="syncplay_group_name">Groupe de %1$s</string>
+    <string name="syncplay_state_playing">Lecture</string>
+    <string name="syncplay_state_paused">En pause</string>
+    <string name="syncplay_state_waiting">En attente de tout le monde</string>
+    <string name="syncplay_state_idle">Au repos</string>
+    <string name="syncplay_ignore_wait">Ne pas attendre tout le monde</string>
+    <string name="syncplay_error">Groupes SyncPlay injoignables. Vérifie le serveur, puis actualise.</string>
+    <string name="syncplay_joined">Tu as rejoint « %1$s »</string>
+    <string name="syncplay_left">Tu as quitté le groupe</string>
+    <string name="syncplay_hint">Crée un groupe, ou rejoins un groupe ouvert, puis lance quelque chose : tout le monde démarre ensemble et pause, avance rapide et suivant restent synchronisés.</string>
+    <string name="syncplay_current">Ton groupe</string>
+    <string name="syncplay_open_groups">Groupes ouverts</string>
+    <string name="syncplay_your_group">Ton groupe</string>
 </resources>

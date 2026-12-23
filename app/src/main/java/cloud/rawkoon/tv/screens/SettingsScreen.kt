@@ -31,6 +31,7 @@ import cloud.rawkoon.tv.data.SubtitleColor
 import cloud.rawkoon.tv.data.SubtitleEdge
 import cloud.rawkoon.tv.data.SubtitleSize
 import cloud.rawkoon.tv.data.formatBytes
+import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.ui.ChoiceDialog
 import cloud.rawkoon.tv.ui.FlatView
 import cloud.rawkoon.tv.ui.FocusMotion
@@ -239,6 +240,15 @@ class SettingsScreen(activity: MainActivity, private val profileId: String? = nu
 
     private fun addPlaybackSection(column: LinearLayout) {
         header(column, R.string.settings_playback, first = true)
+        // Watch together needs a signed-in profile session; without one there is no group to join
+        profileId?.let { id ->
+            if (app.profiles.get(id) != null) {
+                action(column, R.string.syncplay_title, "›") {
+                    val profile = app.profiles.get(id)
+                    if (profile != null) activity.push(SyncPlayScreen(activity, JellyfinSession(context, profile)))
+                }
+            }
+        }
         choice(column, R.string.setting_skip_back, SKIP_BACK_SECONDS.map { it to seconds(it) },
             { Prefs.skipBackSeconds(context) }) { put(Prefs.SKIP_BACK_S, it) }
         choice(column, R.string.setting_skip_forward, SKIP_FORWARD_SECONDS.map { it to seconds(it) },
