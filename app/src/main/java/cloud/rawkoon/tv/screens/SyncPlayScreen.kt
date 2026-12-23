@@ -12,7 +12,6 @@ import cloud.rawkoon.tv.Screen
 import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.live.LiveKind
 import cloud.rawkoon.tv.live.LivePage
-import cloud.rawkoon.tv.live.RemoteCommand
 import cloud.rawkoon.tv.ui.Fonts
 import cloud.rawkoon.tv.ui.PillButton
 import cloud.rawkoon.tv.ui.SettingRow
@@ -23,6 +22,7 @@ import cloud.rawkoon.tv.ui.dp
 import cloud.rawkoon.tv.ui.label
 import cloud.rawkoon.tv.ui.noClip
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import org.jellyfin.sdk.model.api.GroupInfoDto
 import org.jellyfin.sdk.model.api.GroupStateType
 
@@ -32,8 +32,9 @@ import org.jellyfin.sdk.model.api.GroupStateType
  * [JellyfinSession] and keeps the shared controller ([cloud.rawkoon.tv.App.syncPlay]) in step,
  * so the player picks the group up wherever playback starts.
  *
- * Group updates arrive two ways on purpose: as remote commands (which update the controller)
- * and as [LiveKind.SYNCPLAY] page events (which reload the list here).
+ * Group updates reach the shared controller over the socket (through the player when one is
+ * in the stack below this page, else through the base screen handler); this page reloads its
+ * list from the [LiveKind.SYNCPLAY] page event alone, so each update loads exactly once.
  */
 class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSession) : Screen(activity) {
     override val view = FrameLayout(context)
@@ -54,6 +55,9 @@ class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSessio
     private var groups: List<GroupInfoDto> = emptyList()
     private var loading = true
     private var failed = false
+
+    /** The list reload in flight, if any: a new load cancels it, so an older answer never overwrites a newer one. */
+    private var loadJob: Job? = null
 
     init {
         controller.bind("${session.profile.id}:${session.userId}")
@@ -98,10 +102,9 @@ class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSessio
         load()
     }
 
-    override fun onRemoteCommand(command: RemoteCommand) {
-        super.onRemoteCommand(command)
-        if (command is RemoteCommand.SyncPlayGroup) load()
-    }
+    // No onRemoteCommand override: SyncPlay remote commands go to the player below (see
+    // MainActivity) or to the base handler's controller update, and reloading the list from
+    // both that and onLive loaded every update twice.
 
     override fun onLive(kinds: Set<LiveKind>) {
         if (LiveKind.SYNCPLAY in kinds) load()
@@ -130,7 +133,8 @@ class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSessio
         loading = true
         failed = false
         rebuild()
-        launchLoading(onError = {
+        loadJob?.cancel()
+        loadJob = launchLoading(onError = {
             loading = false
             failed = true
             rebuild()
@@ -179,6 +183,8 @@ class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSessio
         launchLoading(onError = { showError() }) {
             session.syncPlaySetIgnoreWait(next)
             controller.setIgnoreWait(next)
+            // A successful answer clears an earlier failure instead of leaving its error line up
+            failed = false
             rebuild()
         }
     }

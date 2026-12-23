@@ -18,6 +18,8 @@ import org.jellyfin.sdk.model.api.MediaSegmentType
  * episode" — or just "Next" when what follows is no episode, which [nextIsEpisode] says — and
  * plays it); [playNext] starts it, with `auto` true when nobody asked for it.
  * [plan] says how the up-next button should read (counting down, or waiting for OK).
+ * [onSeek] hears every seek a skip makes (automatic and by button), like the scrubber's, so a
+ * group hears this TV's skip instead of only this TV moving.
  */
 class SegmentSkipper(
     private val context: Context,
@@ -29,6 +31,7 @@ class SegmentSkipper(
     private val playNext: (auto: Boolean) -> Unit,
     private val plan: () -> UpNextPlan,
     private val nextIsEpisode: () -> Boolean = { true },
+    private val onSeek: (Long) -> Unit = {},
 ) {
     var segments: List<Segment> = emptyList()
 
@@ -83,6 +86,7 @@ class SegmentSkipper(
                 autoSkipped += segment
                 hideButton()
                 exo.seekTo(segment.endMs)
+                onSeek(segment.endMs)
                 Toast.makeText(context, skippedLabel(segment.type), Toast.LENGTH_SHORT).show()
             }
             SkipAction.GO_TO_NEXT_EPISODE -> {
@@ -135,6 +139,7 @@ class SegmentSkipper(
             return
         }
         exo.seekTo(segment.endMs)
+        onSeek(segment.endMs)
         skip.visibility = View.GONE
         activeSegment = null
         chrome.setChrome(chrome.shown)

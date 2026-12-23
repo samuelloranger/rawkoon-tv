@@ -45,7 +45,6 @@ import org.jellyfin.sdk.model.api.PlayRequestDto
 import org.jellyfin.sdk.model.api.PreviousItemRequestDto
 import org.jellyfin.sdk.model.api.ReadyRequestDto
 import org.jellyfin.sdk.model.api.SeekRequestDto
-import org.jellyfin.sdk.model.api.SetPlaylistItemRequestDto
 import org.jellyfin.sdk.model.api.UpdateUserItemDataDto
 import org.jellyfin.sdk.model.api.request.GetEpisodesRequest
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
@@ -392,10 +391,6 @@ class JellyfinSession(context: Context, val profile: Profile) {
 
     suspend fun syncPlayPreviousItem(playlistItemId: UUID) {
         api.syncPlayApi.syncPlayPreviousItem(PreviousItemRequestDto(playlistItemId))
-    }
-
-    suspend fun syncPlaySetPlaylistItem(playlistItemId: UUID) {
-        api.syncPlayApi.syncPlaySetPlaylistItem(SetPlaylistItemRequestDto(playlistItemId))
     }
 
     companion object {

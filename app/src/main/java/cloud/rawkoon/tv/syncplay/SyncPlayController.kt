@@ -32,7 +32,11 @@ import org.jellyfin.sdk.model.api.SyncPlayUserLeftUpdate
  * Jellyfin's group updates and send-commands into these, and the player applies them.
  */
 sealed interface SyncPlayAction {
-    /** Seek to [positionMs] (the position at the command's time), then play after [delayMs]. */
+    /**
+     * Play at the group's position: seek to [positionMs] (the command-time position) and play
+     * after [delayMs], or, when the moment has already passed ([delayMs] 0), seek to [expectedMs]
+     * — the command position advanced to now — and play at once.
+     */
     data class PlayAt(val positionMs: Long, val delayMs: Long, val expectedMs: Long) : SyncPlayAction
 
     data object Pause : SyncPlayAction
@@ -119,19 +123,22 @@ class SyncPlayController {
         playlist = emptyList()
         playingIndex = -1
         currentPlaylistItemId = null
+        ignoreWait = false
         lastSentType = null
         lastSentPositionTicks = null
         lastPingAtMs = null
     }
-
-    /** The socket dropped: membership is the server's to keep or time out, so nothing changes here. */
-    fun onSocketDropped() = Unit
 
     fun onGroupJoined(info: GroupInfoDto): SyncPlayAction {
         groupId = info.groupId
         groupName = info.groupName
         participants = info.participants
         groupState = info.state
+        // The new group's playlist and preferences are its own: nothing from the last group carries over
+        playlist = emptyList()
+        playingIndex = -1
+        currentPlaylistItemId = null
+        ignoreWait = false
         return SyncPlayAction.MembershipChanged
     }
 
@@ -151,8 +158,13 @@ class SyncPlayController {
         ignoreWait = value
     }
 
-    /** This TV started [itemId] locally (for example a manual play while already in a group). */
+    /**
+     * This TV started [itemId] locally (for example a manual play while already in a group).
+     * A different item drops the playlist id the group named for the old one, so ready/buffering
+     * reports cannot name it against this item's positions until the group names the new one.
+     */
     fun onLocalItemStarted(itemId: UUID) {
+        if (currentItemId != itemId) currentPlaylistItemId = null
         currentItemId = itemId
     }
 
@@ -170,11 +182,22 @@ class SyncPlayController {
         is SyncPlayUserLeftUpdate -> onUserLeft(update.groupId, update.data)
         is SyncPlayStateUpdate -> onStateUpdate(update.groupId, update.data)
         is SyncPlayPlayQueueUpdate -> onPlayQueueUpdate(update.groupId, update.data, currentPositionMs)
-        is SyncPlayGroupDoesNotExistUpdate, is SyncPlayNotInGroupUpdate, is SyncPlayLibraryAccessDeniedUpdate -> {
-            // The server says this TV is out (or never was in): believe it and clear, so no ghost member lingers
+        // An error names the group it failed for: only that group's error ends this membership.
+        // Tapping a stale or access-denied group B while in group A makes the server answer for B
+        // before this TV leaves A, so clearing on B's error would strand a ghost member in A.
+        // NotInGroup with the empty id is the exception: the session is in no group at all.
+        is SyncPlayGroupDoesNotExistUpdate -> if (update.groupId == groupId) {
             leave()
             SyncPlayAction.MembershipChanged
-        }
+        } else null
+        is SyncPlayLibraryAccessDeniedUpdate -> if (update.groupId == groupId) {
+            leave()
+            SyncPlayAction.MembershipChanged
+        } else null
+        is SyncPlayNotInGroupUpdate -> if (update.groupId == groupId || update.groupId == EMPTY_UUID) {
+            leave()
+            SyncPlayAction.MembershipChanged
+        } else null
     }
 
     /** Paused and Waiting both hold this TV still; Playing arrives with its position in a command. */
@@ -193,6 +216,10 @@ class SyncPlayController {
         currentPositionMs: Long? = null,
     ): SyncPlayAction? {
         if (groupId != this.groupId) return null
+        // A queue update that changes the item while the group is not playing is the server's
+        // "everyone buffer the new item" signal: play/next send only this, no StateUpdate, so
+        // without deriving Waiting here nobody reports Ready and the group stalls to its timeout
+        if (update.reason in ITEM_CHANGE_REASONS && !update.isPlaying) groupState = GroupStateType.WAITING
         playlist = update.playlist
         playingIndex = update.playingItemIndex
         val item = playlist.getOrNull(playingIndex) ?: return SyncPlayAction.MembershipChanged
@@ -306,6 +333,9 @@ class SyncPlayController {
         const val MAX_PLAY_DELAY_MS = 30_000L
 
         const val TICKS_PER_MS = 10_000L
+
+        /** The id a "not in any group" update carries (all zeros); see [onGroupUpdate]. */
+        val EMPTY_UUID: UUID = UUID(0L, 0L)
 
         /** Ticks (100 ns) to milliseconds, floored at 0. Kept local so this file stays Android-free. */
         fun ticksToMs(ticks: Long): Long = (ticks / TICKS_PER_MS).coerceAtLeast(0L)

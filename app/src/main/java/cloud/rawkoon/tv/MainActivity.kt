@@ -269,6 +269,12 @@ class MainActivity : Activity() {
         if (top.remoteSession?.remoteKey() != key) return
         when (command) {
             is RemoteCommand.Play -> command.request.remotePlaySpec()?.let(::playRemote)
+            // SyncPlay commands drive the player wherever it sits in the stack: with the groups
+            // page open over it, the top page would update the controller but drop the player
+            // actions, and the hidden player would play on diverged. The top page still reloads
+            // its group list from the SYNCPLAY live event this update also raises.
+            is RemoteCommand.SyncPlayGroup, is RemoteCommand.SyncPlayCommand ->
+                (stack.lastOrNull { it is PlayerScreen } ?: top).onRemoteCommand(command)
             else -> top.onRemoteCommand(command)
         }
     }

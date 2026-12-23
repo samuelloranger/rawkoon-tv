@@ -14,7 +14,10 @@ import org.jellyfin.sdk.model.api.PlayQueueUpdateReason
 import org.jellyfin.sdk.model.api.PlaybackRequestType
 import org.jellyfin.sdk.model.api.SendCommand
 import org.jellyfin.sdk.model.api.SendCommandType
+import org.jellyfin.sdk.model.api.SyncPlayGroupDoesNotExistUpdate
 import org.jellyfin.sdk.model.api.SyncPlayGroupLeftUpdate
+import org.jellyfin.sdk.model.api.SyncPlayLibraryAccessDeniedUpdate
+import org.jellyfin.sdk.model.api.SyncPlayNotInGroupUpdate
 import org.jellyfin.sdk.model.api.SyncPlayPlayQueueUpdate
 import org.jellyfin.sdk.model.api.SyncPlayQueueItem
 import org.jellyfin.sdk.model.api.SyncPlayStateUpdate
@@ -209,12 +212,102 @@ class SyncPlayControllerTest {
     }
 
     @Test
-    fun `a dropped socket keeps membership without inventing playback`() {
+    fun `an error update for another group keeps this membership`() {
         val controller = joined()
-        controller.onSocketDropped()
+        val other = UUID.randomUUID()
+        // Answering for group B (stale row tapped, access denied) must not end group A here:
+        // the server still counts this TV in A, so clearing A locally would strand a ghost member
+        assertNull(controller.onGroupUpdate(SyncPlayGroupDoesNotExistUpdate(other, "nope"), t0))
+        assertNull(controller.onGroupUpdate(SyncPlayLibraryAccessDeniedUpdate(other, "nope"), t0))
+        assertNull(controller.onGroupUpdate(SyncPlayNotInGroupUpdate(other, "nope"), t0))
         assertTrue(controller.inGroup)
-        // Nothing arrives without a socket; a command naming another group is still not ours
-        assertNull(controller.onCommand(command(SendCommandType.PAUSE, group = UUID.randomUUID()), t0))
+        assertEquals(groupId, controller.groupId)
+        assertEquals(listOf("Alex", "Sam"), controller.participants)
+    }
+
+    @Test
+    fun `an error update for this group ends the membership, as does not-in-any-group`() {
+        val doesNotExist = joined()
+        doesNotExist.onGroupUpdate(SyncPlayGroupDoesNotExistUpdate(groupId, "gone"), t0)
+        assertFalse(doesNotExist.inGroup)
+
+        val denied = joined()
+        denied.onGroupUpdate(SyncPlayLibraryAccessDeniedUpdate(groupId, "denied"), t0)
+        assertFalse(denied.inGroup)
+
+        val noGroup = joined()
+        noGroup.onGroupUpdate(SyncPlayNotInGroupUpdate(SyncPlayController.EMPTY_UUID, "none"), t0)
+        assertFalse(noGroup.inGroup)
+    }
+
+    @Test
+    fun `joining another group resets the last group's playlist and preferences`() {
+        val controller = joined()
+        controller.onLocalItemStarted(itemA)
+        controller.onGroupUpdate(
+            SyncPlayPlayQueueUpdate(groupId, queueUpdate(item = itemA, playlistItem = playlistA)),
+            t0,
+        )
+        controller.setIgnoreWait(true)
+        val other = UUID.randomUUID()
+        controller.onGroupJoined(GroupInfoDto(other, "Other night", GroupStateType.IDLE, listOf("Jo"), at(t0)))
+        assertEquals(other, controller.groupId)
+        assertEquals(emptyList<SyncPlayQueueItem>(), controller.playlist)
+        assertEquals(-1, controller.playingIndex)
+        assertNull(controller.currentPlaylistItemId)
+        assertFalse(controller.ignoreWait)
+        // Leaving resets the preference too
+        controller.setIgnoreWait(true)
+        controller.leave()
+        assertFalse(controller.ignoreWait)
+    }
+
+    @Test
+    fun `an item-change queue update while not playing derives the waiting state`() {
+        // Play/next on the server send only this update (no StateUpdate): without the derived
+        // Waiting, Ready is never due and the group stalls to its timeout
+        for (reason in SyncPlayController.ITEM_CHANGE_REASONS) {
+            val controller = joined()
+            controller.onGroupUpdate(
+                SyncPlayPlayQueueUpdate(groupId, queueUpdate(reason = reason, playing = false)),
+                t0,
+            )
+            assertEquals("reason $reason", GroupStateType.WAITING, controller.groupState)
+        }
+        // The same change already playing, and a non-item-change update, derive nothing
+        val playing = joined()
+        playing.onGroupUpdate(
+            SyncPlayPlayQueueUpdate(groupId, queueUpdate(playing = true)),
+            t0,
+        )
+        assertEquals(GroupStateType.IDLE, playing.groupState)
+        val queued = joined()
+        queued.onGroupUpdate(
+            SyncPlayPlayQueueUpdate(groupId, queueUpdate(reason = PlayQueueUpdateReason.QUEUE, playing = false)),
+            t0,
+        )
+        assertEquals(GroupStateType.IDLE, queued.groupState)
+    }
+
+    @Test
+    fun `starting a different item locally drops the old playlist item for reports`() {
+        val controller = joined()
+        controller.onLocalItemStarted(itemA)
+        controller.onGroupUpdate(
+            SyncPlayPlayQueueUpdate(groupId, queueUpdate(item = itemA, playlistItem = playlistA)),
+            t0,
+        )
+        assertEquals(playlistA, controller.readyRequest(at(t0), 0, isPlaying = false)?.playlistItemId)
+        controller.onLocalItemStarted(itemB)
+        assertNull(controller.currentPlaylistItemId)
+        assertNull(controller.readyRequest(at(t0), 0, isPlaying = false))
+        // Restarting the same item keeps the playlist item the group named
+        controller.onGroupUpdate(
+            SyncPlayPlayQueueUpdate(groupId, queueUpdate(item = itemB, playlistItem = playlistB)),
+            t0,
+        )
+        controller.onLocalItemStarted(itemB)
+        assertEquals(playlistB, controller.currentPlaylistItemId)
     }
 
     @Test
