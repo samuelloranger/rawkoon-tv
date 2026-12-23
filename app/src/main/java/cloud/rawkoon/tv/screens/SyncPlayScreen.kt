@@ -101,7 +101,11 @@ class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSessio
             marginStart = -context.dp(Tokens.RING_INSET)
             bottomMargin = context.dp(16)
         })
-        page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { marginStart = -context.dp(SCROLL_ROOM) })
+        // The frame clips the list to its own bounds: the page around it doesn't clip (for the
+        // pill rings above), so a scrolled list would otherwise draw up over the buttons and title
+        val scrollFrame = FrameLayout(context)
+        scrollFrame.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        page.addView(scrollFrame, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { marginStart = -context.dp(SCROLL_ROOM) })
         view.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP))
         view.addView(clockView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END).apply {
             topMargin = context.dp(22)
