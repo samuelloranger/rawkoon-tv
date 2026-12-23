@@ -84,6 +84,9 @@ class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSessio
         val page = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(context.dp(Tokens.CONTENT_START), context.dp(40), context.dp(Tokens.OVERSCAN_H), 0)
+            // Focused pill buttons scale up and draw their focus ring past the buttons row's
+            // bounds (which sit at this page's left padding): the page must not clip them
+            clipChildren = false
             clipToPadding = false
         }
         page.addView(label(context, 34f, Tokens.textPrimary, Fonts.title(context)).apply { text = string(R.string.syncplay_title) })
@@ -91,7 +94,13 @@ class SyncPlayScreen(activity: MainActivity, private val session: JellyfinSessio
             topMargin = context.dp(8)
             bottomMargin = context.dp(12)
         })
-        page.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = context.dp(16) })
+        // Shifted left by the ring inset (RowsPage's queueBar pattern): the focused first button
+        // scales up and its ring draws past the row's left edge, which sits at the page padding,
+        // so the row starts one inset earlier — the pill itself still aligns at the content start
+        page.addView(buttons, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = -context.dp(Tokens.RING_INSET)
+            bottomMargin = context.dp(16)
+        })
         page.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { marginStart = -context.dp(SCROLL_ROOM) })
         view.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT, Gravity.TOP))
         view.addView(clockView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END).apply {
