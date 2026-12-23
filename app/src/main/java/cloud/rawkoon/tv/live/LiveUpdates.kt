@@ -5,11 +5,14 @@ import cloud.rawkoon.tv.jellyfin.JellyfinSession
 import cloud.rawkoon.tv.playback.RemoteCapabilities
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
@@ -40,6 +43,10 @@ class LiveUpdates(
     private val deliverCommand: (RemoteSessionKey, RemoteCommand) -> Unit,
 ) {
     private val feed = LiveFeed(scope, deliver)
+
+    /** Where the socket flows are collected into channels: IO, never the delivery (main)
+     * thread, so a busy delivery cannot starve the collectors parked on the SDK's flows. */
+    private val collectScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var listening: Job? = null
     private var commands: Job? = null
     private var key: List<String>? = null
@@ -56,9 +63,9 @@ class LiveUpdates(
         listening = scope.launch {
             try {
                 merge(
-                    sockets.subscribe<UserDataChangedMessage>().bufferedUnlimited().filter { it.data.concerns(session.userId) }.map { LiveKind.USER_DATA },
-                    sockets.subscribe<LibraryChangedMessage>().bufferedUnlimited().filter { it.data.concernsLibrary() }.map { LiveKind.LIBRARY },
-                    sockets.subscribe<SyncPlayGroupUpdateMessage>().bufferedUnlimited().map { LiveKind.SYNCPLAY },
+                    sockets.subscribe<UserDataChangedMessage>().bufferedViaChannel(collectScope).filter { it.data.concerns(session.userId) }.map { LiveKind.USER_DATA },
+                    sockets.subscribe<LibraryChangedMessage>().bufferedViaChannel(collectScope).filter { it.data.concernsLibrary() }.map { LiveKind.LIBRARY },
+                    sockets.subscribe<SyncPlayGroupUpdateMessage>().bufferedViaChannel(collectScope).map { LiveKind.SYNCPLAY },
                 ).collect(feed::post)
             } catch (e: CancellationException) {
                 throw e
@@ -70,11 +77,11 @@ class LiveUpdates(
         commands = scope.launch {
             try {
                 merge(
-                    sockets.subscribePlayStateCommands(RemoteCapabilities.playstateCommands).bufferedUnlimited(),
-                    sockets.subscribeGeneralCommands(RemoteCapabilities.generalCommands.toSet()).bufferedUnlimited(),
-                    sockets.subscribe<PlayMessage>().bufferedUnlimited(),
-                    sockets.subscribeSyncPlayCommands(SendCommandType.entries.toSet()).bufferedUnlimited(),
-                    sockets.subscribe<SyncPlayGroupUpdateMessage>().bufferedUnlimited(),
+                    sockets.subscribePlayStateCommands(RemoteCapabilities.playstateCommands).bufferedViaChannel(collectScope),
+                    sockets.subscribeGeneralCommands(RemoteCapabilities.generalCommands.toSet()).bufferedViaChannel(collectScope),
+                    sockets.subscribe<PlayMessage>().bufferedViaChannel(collectScope),
+                    sockets.subscribeSyncPlayCommands(SendCommandType.entries.toSet()).bufferedViaChannel(collectScope),
+                    sockets.subscribe<SyncPlayGroupUpdateMessage>().bufferedViaChannel(collectScope),
                 ).mapNotNull { it.toRemoteCommand() }.collect { deliverCommand(remoteKey, it) }
             } catch (e: CancellationException) {
                 throw e
@@ -90,6 +97,8 @@ class LiveUpdates(
         listening = null
         commands?.cancel()
         commands = null
+        // The channel producers on IO stop with the delivery jobs that consumed them
+        collectScope.coroutineContext.cancelChildren()
         key = null
         feed.clear()
     }
@@ -100,12 +109,40 @@ class LiveUpdates(
 }
 
 /**
- * Queues upstream emissions without bound, so the collector parked on the SDK's shared socket flow
- * is never busy processing the previous message when the next arrives. The SDK shares its socket as
- * a replay-0 [kotlinx.coroutines.flow.SharedFlow] with no extra buffer: a collector that is still
- * handling one message (delivering a command can seek the player) is not parked to receive the
- * next, and a back-to-back pair such as SyncPlay PlayQueue + StateUpdate loses the first. Buffering
- * each subscription before the merge keeps a dedicated collector parked on the shared flow while
- * delivery runs on the main scope, in order.
+ * Collects this flow in [collectScope] (IO in [LiveUpdates]) into an unlimited [Channel], and
+ * re-emits it to whoever collects the result (main, in [LiveUpdates]) — so the collector parked
+ * on the SDK's socket flows keeps draining even while delivery on main is busy.
+ *
+ * Why not Flow.buffer: the SDK (1.9.4) hands socket messages through a MutableStateFlow set from
+ * the socket thread into a shareIn(replay = 0, extraBufferCapacity = 0, SUSPEND) SharedFlow.
+ * Buffering that flow with buffer(UNLIMITED) still runs its producer coroutine in the
+ * collector's context — on Dispatchers.Main.immediate in this app — so while delivery holds the
+ * main thread (seeking the player, drawing), the producer starves, the SDK's emit suspends, its
+ * StateFlow stops draining, and the socket thread's next setValue conflates (overwrites) a
+ * message nobody consumed: a lost SyncPlay PlayQueueUpdate on a back-to-back PlayQueue +
+ * StateUpdate pair. Collecting on IO instead keeps a producer parked on the socket flow
+ * independent of main-thread delivery; trySend into the unlimited channel never blocks it.
+ *
+ * Residual, honestly: between the socket thread's setValue and the IO collector draining that
+ * StateFlow there is still a window inside the SDK where a burst faster than IO scheduling plus
+ * decode conflates messages away. No app-side collector can remove that window; what this
+ * removes is the main-thread starvation that made it wide (delivery busy for whole frames).
  */
-internal fun <T> Flow<T>.bufferedUnlimited(): Flow<T> = buffer(Channel.UNLIMITED)
+internal fun <T> Flow<T>.bufferedViaChannel(collectScope: CoroutineScope): Flow<T> {
+    val channel = Channel<T>(Channel.UNLIMITED)
+    collectScope.launch {
+        try {
+            collect { value -> channel.send(value) }
+            channel.close()
+        } catch (e: CancellationException) {
+            channel.close()
+            throw e
+        } catch (e: Exception) {
+            // The delivery collector sees the failure and logs it, as an unbuffered stop would
+            channel.close(e)
+        }
+    }
+    return flow {
+        for (value in channel) emit(value)
+    }
+}

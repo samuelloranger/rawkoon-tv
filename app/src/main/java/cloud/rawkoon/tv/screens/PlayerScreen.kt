@@ -157,6 +157,13 @@ class PlayerScreen(
     private var startMs = 0L
 
     /**
+     * The group item a PlayItem fetch is loading, until its stream is the loaded one: while it
+     * is set and different, Ready/Buffering reports are suppressed, so the old item rebuffering
+     * during the fetch cannot report the new playlist item against its own position.
+     */
+    private var pendingGroupItemId: String? = null
+
+    /**
      * Whether the start now playing reports: the screen's flag until a start names its own
      * decision, then that decision — so a restart (track, quality, transcode) of an item named
      * over a silent screen keeps reporting, and a source trailer's restarts stay silent.
@@ -255,6 +262,9 @@ class PlayerScreen(
         currentReported = reporting
         alignQueue(target)
         item = target
+        // A start for anything but the pending group item supersedes its fetch: stop suppressing
+        // Ready for it (the fetch's own stale guard drops its result when it lands)
+        if (pendingGroupItemId != null && pendingGroupItemId != target.id) pendingGroupItemId = null
         // The group's current item before this start claims it: a different title started in a
         // group becomes the group's item below, instead of playing solo against the old one
         val groupItemBeforeStart = app.syncPlay.currentItemId
@@ -284,6 +294,9 @@ class PlayerScreen(
                 prefetched = null
                 val s = ready?.stream ?: service.stream(target, startMs, audio, subtitleIndex, mediaSourceId, direct = direct, remembered = remembered, maxBitrateMbps = menus.maxBitrateMbps, preferredAudio = settings.audioLanguage)
                 reporter.stream = s
+                // The pending group item is now the loaded stream: its coming STATE_READY may
+                // report Ready (the suppression covered only the fetch window above)
+                if (target.id == pendingGroupItemId) pendingGroupItemId = null
                 player.load(s, startMs)
                 // A group item that is not playing yet (everyone buffering, or paused) waits here instead of starting alone
                 if (!autoplay) player.exo.pause()
@@ -388,8 +401,11 @@ class PlayerScreen(
     private val listener = object : Player.Listener {
         override fun onPlaybackStateChanged(state: Int) {
             chrome.showSpinner(state == Player.STATE_BUFFERING)
-            if (state == Player.STATE_BUFFERING) reportSyncPlayBuffering()
-            if (state == Player.STATE_READY) reportSyncPlayReady()
+            // While a group PlayItem fetch is in flight the loaded stream is still the old item:
+            // its buffering/ready spells must not report the new playlist item the controller
+            // already named, at the old item's position
+            if (state == Player.STATE_BUFFERING && !groupItemReadySuppressed(pendingGroupItemId, reporter.stream?.itemId)) reportSyncPlayBuffering()
+            if (state == Player.STATE_READY && !groupItemReadySuppressed(pendingGroupItemId, reporter.stream?.itemId)) reportSyncPlayReady()
             if (reporter.stream == null) return
             // A file ExoPlayer can't seek in (its index out of reach) would start at the beginning,
             // ignore every seek, and report that as the resume point: the server's stream can seek
@@ -537,6 +553,14 @@ class PlayerScreen(
         val s = reporter.stream ?: return close()
         reporter.stop(endStopPosition(player.exo.duration, player.exo.currentPosition, s.durationMs))
         if (peekNextItem() == null) {
+            // No local next, but the group playlist may hold one (joined mid-playback with no
+            // local queue): ask the server to advance everyone and let its PlayItem broadcast
+            // load it here, instead of stopping the group and closing
+            val groupPlaylistItemId = app.syncPlay.currentPlaylistItemId.takeIf { app.syncPlay.inGroup }
+            if (groupPlaylistItemId != null && app.syncPlay.groupHasNext) {
+                scope.launch { runCatching { session.syncPlayNextItem(groupPlaylistItemId) } }
+                return
+            }
             if (app.syncPlay.inGroup) reportSyncPlay(SendCommandType.STOP, player.exo.currentPosition)
             return close()
         }
@@ -808,7 +832,11 @@ class PlayerScreen(
         val sync = app.syncPlay
         if (!sync.inGroup) return
         sync.recordSent(type, SyncPlayController.msToTicks(positionMs), System.currentTimeMillis())
-        scope.launch {
+        // A Stop is always followed by close(), which destroys this screen and cancels its scope
+        // synchronously — on the screen scope the REST call could die before it landed. The app's
+        // reportScope outlives the screen; the one-shot call completes and leaves nothing behind.
+        val launchScope = if (type == SendCommandType.STOP) app.reportScope else scope
+        launchScope.launch {
             try {
                 when (type) {
                     SendCommandType.PAUSE -> session.syncPlayPause()
@@ -892,17 +920,24 @@ class PlayerScreen(
             if (app.syncPlay.groupState == GroupStateType.WAITING) reportSyncPlayReady()
             return
         }
+        pendingGroupItemId = action.itemId.toString()
         scope.launch {
             val target = try {
                 session.item(action.itemId.toString())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                if (pendingGroupItemId == action.itemId.toString()) pendingGroupItemId = null
                 return@launch
             }
             // A newer group item (or a local start) superseded this fetch while it ran: starting
-            // it now would drag the group back to the stale item with its SetNewQueue
-            if (app.syncPlay.currentItemId != action.itemId) return@launch
+            // it now would drag the group back to the stale item with its SetNewQueue. Leaving
+            // the group meanwhile (leave clears currentItemId) drops it the same way — the
+            // inGroup check is the belt to that braces, in case the item matches again on rejoin
+            if (!app.syncPlay.inGroup || app.syncPlay.currentItemId != action.itemId) {
+                if (pendingGroupItemId == action.itemId.toString()) pendingGroupItemId = null
+                return@launch
+            }
             episodePanel.close()
             chapterPanel.close()
             menus.close()
@@ -1113,3 +1148,12 @@ internal fun playbackReported(reported: Boolean?, inherited: Boolean): Boolean =
  * STATE_READY once buffered. Same-item and late-queue updates (no action, or a seek) are safe.
  */
 internal fun reportReadyImmediately(action: SyncPlayAction?): Boolean = action !is SyncPlayAction.PlayItem
+
+/**
+ * Whether Ready/Buffering reports are suppressed because a group [SyncPlayAction.PlayItem] fetch
+ * is still loading: the report would name the new playlist item the controller already switched
+ * to, at the old item's position, if the old item rebuffers (BUFFERING→READY) meanwhile. Once
+ * the pending item's stream is the loaded one, its own ready spell reports normally.
+ */
+internal fun groupItemReadySuppressed(pendingGroupItemId: String?, loadedStreamItemId: String?): Boolean =
+    pendingGroupItemId != null && pendingGroupItemId != loadedStreamItemId

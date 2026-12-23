@@ -1,5 +1,6 @@
 package cloud.rawkoon.tv.screens.player
 
+import cloud.rawkoon.tv.screens.groupItemReadySuppressed
 import cloud.rawkoon.tv.screens.playbackReported
 import cloud.rawkoon.tv.screens.reportReadyImmediately
 import cloud.rawkoon.tv.syncplay.SyncPlayAction
@@ -19,6 +20,17 @@ class PlaybackReportingTest {
         assertTrue(reportReadyImmediately(SyncPlayAction.SeekTo(5_000)))
         assertTrue(reportReadyImmediately(SyncPlayAction.MembershipChanged))
         assertTrue(reportReadyImmediately(SyncPlayAction.Pause))
+    }
+
+    @Test
+    fun `ready is suppressed while a group item fetch has not replaced the loaded stream`() {
+        // STATE_READY of the old item during a PlayItem fetch must not report Ready naming the
+        // new playlist item at the old position; once the pending stream is the loaded one it may
+        assertTrue(groupItemReadySuppressed(pendingGroupItemId = "new", loadedStreamItemId = "old"))
+        assertTrue(groupItemReadySuppressed(pendingGroupItemId = "new", loadedStreamItemId = null))
+        assertFalse(groupItemReadySuppressed(pendingGroupItemId = "new", loadedStreamItemId = "new"))
+        assertFalse(groupItemReadySuppressed(pendingGroupItemId = null, loadedStreamItemId = "old"))
+        assertFalse(groupItemReadySuppressed(pendingGroupItemId = null, loadedStreamItemId = null))
     }
 
     @Test

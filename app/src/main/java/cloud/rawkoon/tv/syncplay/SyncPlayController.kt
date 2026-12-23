@@ -128,6 +128,10 @@ class SyncPlayController {
         groupState = GroupStateType.IDLE
         playlist = emptyList()
         playingIndex = -1
+        // The group item too: a PlayItem fetch still in flight must not pass its stale guard
+        // (it compares against currentItemId) after leaving, or the hidden player would switch
+        // to the ex-group's item solo
+        currentItemId = null
         currentPlaylistItemId = null
         ignoreWait = false
         lastSentType = null
@@ -143,6 +147,8 @@ class SyncPlayController {
         // The new group's playlist and preferences are its own: nothing from the last group carries over
         playlist = emptyList()
         playingIndex = -1
+        // As in leave(): the last group's item must not let an in-flight PlayItem fetch through
+        currentItemId = null
         currentPlaylistItemId = null
         ignoreWait = false
         return SyncPlayAction.MembershipChanged

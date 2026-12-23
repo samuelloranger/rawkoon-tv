@@ -410,6 +410,31 @@ class SyncPlayControllerTest {
     }
 
     @Test
+    fun `leaving or joining another group clears the current item a stale fetch holds`() {
+        // The player's PlayItem stale guard compares the fetch's item against currentItemId:
+        // if leave() kept it, a fetch landing after leaving would pass the guard and switch
+        // the hidden player solo to the ex-group's item
+        val controller = joined()
+        controller.onGroupUpdate(
+            SyncPlayPlayQueueUpdate(groupId, queueUpdate(item = itemB, playlistItem = playlistB)),
+            t0,
+        )
+        assertEquals(itemB, controller.currentItemId)
+        controller.leave()
+        assertNull(controller.currentItemId)
+        assertNull(controller.currentPlaylistItemId)
+        // Joining a different group resets the last group's item the same way
+        val other = joined()
+        other.onGroupUpdate(
+            SyncPlayPlayQueueUpdate(other.groupId!!, queueUpdate(item = itemB, playlistItem = playlistB)),
+            t0,
+        )
+        assertEquals(itemB, other.currentItemId)
+        other.onGroupJoined(GroupInfoDto(UUID.randomUUID(), "Other night", GroupStateType.IDLE, listOf("Jo"), at(t0)))
+        assertNull(other.currentItemId)
+    }
+
+    @Test
     fun `ticks convert to milliseconds floored at zero`() {
         assertEquals(0L, SyncPlayController.ticksToMs(-10_000_000L))
         assertEquals(1_500L, SyncPlayController.ticksToMs(15_000_000L))
