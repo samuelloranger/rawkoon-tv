@@ -152,6 +152,31 @@ class PlayQueueTest {
         assertFalse("c" in queue)
     }
 
+    @Test
+    fun `the group queue ids are the play sequence from the cursor on, each id once`() {
+        // What PlayerScreen hands SetNewQueue: the current title first, then everything after
+        // it the server can advance to — not just the current title alone
+        val ordered = PlayQueue(ids, startId = "c")
+        assertEquals(listOf("c", "d", "e", "f", "g", "h"), ordered.groupQueueIds())
+        ordered.next()
+        assertEquals(listOf("d", "e", "f", "g", "h"), ordered.groupQueueIds())
+
+        val shuffled = PlayQueue(ids, shuffled = true, seed = 7L)
+        val lap = shuffled.playSequence.toList()
+        assertTrue(shuffled.jumpTo(lap[3]))
+        assertEquals(lap.drop(3), shuffled.groupQueueIds())
+        // From a lap's last item the group queue is just that item (the next lap isn't dealt
+        // yet); stepping into the new lap deals the rest of it, each id once
+        repeat(ids.size - 4) { shuffled.next() }
+        assertEquals(listOf(lap.last()), shuffled.groupQueueIds())
+        shuffled.next()
+        assertEquals(shuffled.playSequence.drop(shuffled.cursor).distinct(), shuffled.groupQueueIds())
+        assertEquals(shuffled.currentId, shuffled.groupQueueIds().first())
+        assertEquals(shuffled.groupQueueIds().size, shuffled.groupQueueIds().toSet().size)
+
+        assertEquals(emptyList<String>(), PlayQueue(emptyList()).groupQueueIds())
+    }
+
     private fun item(id: String, progress: Float? = null, played: Boolean = false) = MediaItem(
         id = id, kind = MediaItem.Kind.EPISODE, title = id, seriesName = "Show", episodeLabel = null, overview = "",
         year = null, runtimeMinutes = null, officialRating = null, communityRating = null, posterUrl = null,

@@ -66,6 +66,14 @@ class PlayQueue(
     /** The id [previous] would play, without moving. */
     fun peekPrevious(): String? = if (cursor > 0) sequence[cursor - 1] else null
 
+    /**
+     * The ids a SyncPlay group should be given as its playlist on a local start: the play
+     * sequence from the cursor on, duplicates collapsed (a shuffled lap already appended
+     * repeats the ids ahead). Starting with only the current title would leave the server
+     * no next item to broadcast. Empty when the queue is empty.
+     */
+    fun groupQueueIds(): List<String> = if (cursor < 0) emptyList() else sequence.drop(cursor).distinct()
+
     /** Advances to the next id, appending a fresh shuffled round at a shuffle's end; null when an ordered queue is done. */
     fun next(): String? {
         peekNext() ?: return null

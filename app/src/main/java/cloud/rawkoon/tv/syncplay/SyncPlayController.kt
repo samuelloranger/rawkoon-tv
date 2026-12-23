@@ -101,6 +101,12 @@ class SyncPlayController {
     /** How many are watching (this TV included), for the player's Watching-with-N line. */
     val watchingCount: Int get() = participants.size
 
+    /** Whether the group's playlist holds an item after the playing one, for the server to advance everyone to. */
+    val groupHasNext: Boolean get() = playingIndex >= 0 && playingIndex + 1 < playlist.size
+
+    /** Whether the group's playlist holds an item before the playing one. */
+    val groupHasPrevious: Boolean get() = playingIndex > 0 && playingIndex - 1 < playlist.size
+
     private var lastSentType: SendCommandType? = null
     private var lastSentPositionTicks: Long? = null
     private var lastSentAtMs: Long = Long.MIN_VALUE / 2

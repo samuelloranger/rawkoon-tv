@@ -376,6 +376,40 @@ class SyncPlayControllerTest {
     }
 
     @Test
+    fun `the group has a next or previous only inside its playlist`() {
+        // What decides server-next vs local fallthrough in the player: a one-item group playlist
+        // (this TV started the group alone) has no next for the server to broadcast
+        val controller = joined()
+        assertFalse(controller.groupHasNext)
+        assertFalse(controller.groupHasPrevious)
+        val items = listOf(itemA, itemB, UUID.randomUUID())
+        val playlistIds = listOf(playlistA, playlistB, UUID.randomUUID())
+        fun queueAt(index: Int) = PlayQueueUpdate(
+            reason = PlayQueueUpdateReason.NEW_PLAYLIST,
+            lastUpdate = at(t0),
+            playlist = items.zip(playlistIds).map { (item, playlistItem) -> SyncPlayQueueItem(item, playlistItem) },
+            playingItemIndex = index,
+            startPositionTicks = 0,
+            isPlaying = false,
+            shuffleMode = GroupShuffleMode.SORTED,
+            repeatMode = GroupRepeatMode.REPEAT_NONE,
+        )
+        controller.onGroupUpdate(SyncPlayPlayQueueUpdate(groupId, queueAt(0)), t0)
+        assertTrue(controller.groupHasNext)
+        assertFalse(controller.groupHasPrevious)
+        controller.onGroupUpdate(SyncPlayPlayQueueUpdate(groupId, queueAt(1)), t0)
+        assertTrue(controller.groupHasNext)
+        assertTrue(controller.groupHasPrevious)
+        controller.onGroupUpdate(SyncPlayPlayQueueUpdate(groupId, queueAt(2)), t0)
+        assertFalse(controller.groupHasNext)
+        assertTrue(controller.groupHasPrevious)
+        // A single-item playlist, and no playlist at all, have neither direction
+        controller.onGroupUpdate(SyncPlayPlayQueueUpdate(groupId, queueUpdate()), t0)
+        assertFalse(controller.groupHasNext)
+        assertFalse(controller.groupHasPrevious)
+    }
+
+    @Test
     fun `ticks convert to milliseconds floored at zero`() {
         assertEquals(0L, SyncPlayController.ticksToMs(-10_000_000L))
         assertEquals(1_500L, SyncPlayController.ticksToMs(15_000_000L))

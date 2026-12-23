@@ -191,8 +191,9 @@ class PlayerScreen(
         onSeek = { position -> if (app.syncPlay.inGroup) reportSyncPlay(SendCommandType.SEEK, position) },
     )
     private val menus: TrackMenus = TrackMenus(context, view, chrome, player, reporter, trackMemory, series = { item.seriesId.takeIf { item.isEpisode } }) { position, audio, subtitleIndex, previous ->
-        // A file that already failed to play directly stays transcoded, whatever the new tracks or quality
-        start(item, position, audio, subtitleIndex, previous.mediaSourceId, direct = !triedTranscode || previous.method == PlayMethod.DIRECT_PLAY)
+        // A file that already failed to play directly stays transcoded, whatever the new tracks or quality;
+        // the restart keeps this TV's play state, so a group pause survives a track change
+        start(item, position, audio, subtitleIndex, previous.mediaSourceId, direct = !triedTranscode || previous.method == PlayMethod.DIRECT_PLAY, autoplay = player.exo.playWhenReady)
     }
 
     private val episodePanel = EpisodePanel(
@@ -291,9 +292,15 @@ class PlayerScreen(
                 // title mid-group must move the group, not play solo against its old item);
                 // when the group already named this item, its word stands and nothing is sent
                 if (app.syncPlay.inGroup && targetId != null && (app.syncPlay.playlist.isEmpty() || groupItemBeforeStart != targetId)) {
+                    // The whole local queue from here on, when there is one: a single-item queue
+                    // leaves the server nothing to advance to on NextItem. No queue (one title
+                    // played alone) stays a single item; the player falls through to a local
+                    // switch when the group has no next/previous to broadcast.
+                    val localIds = queue?.groupQueueIds()?.mapNotNull { id -> runCatching { JellyfinSession.parseId(id) }.getOrNull() }?.distinct()
+                    val queueIds = if (localIds != null && localIds.firstOrNull() == targetId) localIds else listOf(targetId)
                     launch {
                         runCatching {
-                            session.syncPlaySetNewQueue(listOf(targetId), 0, SyncPlayController.msToTicks(startMs))
+                            session.syncPlaySetNewQueue(queueIds, 0, SyncPlayController.msToTicks(startMs))
                         }
                     }
                 }
@@ -435,10 +442,12 @@ class PlayerScreen(
         val s = reporter.stream ?: return false
         if (s.method != PlayMethod.DIRECT_PLAY || triedTranscode) return false
         triedTranscode = true
+        // Captured before the stop below resets it: the restart must not resurrect a group pause
+        val wasPlaying = player.exo.playWhenReady
         reporter.stop(positionMs)
         // Silent while the server prepares the stream, instead of playing on from the start
         player.exo.stop()
-        start(item, positionMs, s.audioIndex, s.subtitleIndex, s.mediaSourceId, direct = false)
+        start(item, positionMs, s.audioIndex, s.subtitleIndex, s.mediaSourceId, direct = false, autoplay = wasPlaying)
         return true
     }
 
@@ -545,7 +554,10 @@ class PlayerScreen(
         // drive the switch here. Switching locally as well double-drives the same item (and the
         // same-item branch can then seek the outgoing item back to its start).
         val groupPlaylistItemId = app.syncPlay.currentPlaylistItemId.takeIf { app.syncPlay.inGroup }
-        if (groupPlaylistItemId != null) {
+        // Only when the group's playlist actually holds a next item: this TV may have started
+        // the group with a one-item queue, so the server has nothing to broadcast. Falling
+        // through switches locally, and that start's SetNewQueue moves the group instead.
+        if (groupPlaylistItemId != null && app.syncPlay.groupHasNext) {
             if (auto) autoplay.onAutoStarted()
             scope.launch { runCatching { session.syncPlayNextItem(groupPlaylistItemId) } }
             return
@@ -664,8 +676,12 @@ class PlayerScreen(
                 val act = sync.onGroupUpdate(command.update, now, player.exo.currentPosition)
                 act?.let(::applySyncPlayAction)
                 // The queue update naming this TV's item can land after READY already fired (its ready
-                // report then had no playlist item to name): while the group is waiting, say ready again
-                if (sync.groupState == GroupStateType.WAITING) reportSyncPlayReady()
+                // report then had no playlist item to name): while the group is waiting, say ready again —
+                // unless this update also starts a new item, whose fetch/load is still running and whose
+                // Ready belongs to STATE_READY once actually buffered (saying it now would name the new
+                // playlist item against the old item still loaded, and the server could time a PlayAt
+                // onto the wrong item)
+                if (sync.groupState == GroupStateType.WAITING && reportReadyImmediately(act)) reportSyncPlayReady()
             }
         }
     }
@@ -673,13 +689,25 @@ class PlayerScreen(
     /** Applies what Jellyfin's web or mobile player asked: the same acts as the TV's own keys. */
     private fun applyPlaystate(request: PlaystateRequest) {
         when (request.command) {
-            PlaystateCommand.STOP -> close()
+            // Stop reports before closing, like every other stop; the rest report after acting,
+            // recording the echo away so the group's broadcast of them isn't applied twice
+            PlaystateCommand.STOP -> {
+                if (app.syncPlay.inGroup) reportSyncPlay(SendCommandType.STOP, player.exo.currentPosition)
+                close()
+            }
             PlaystateCommand.PAUSE -> {
                 displayMatcher.dropAutoResume()
                 player.exo.pause()
+                if (app.syncPlay.inGroup) reportSyncPlay(SendCommandType.PAUSE, player.exo.currentPosition)
             }
-            PlaystateCommand.UNPAUSE -> player.exo.play()
-            PlaystateCommand.SEEK -> request.seekPositionTicks?.let { seekToMs(it / PlaybackService.TICKS_PER_MS) }
+            PlaystateCommand.UNPAUSE -> {
+                player.exo.play()
+                if (app.syncPlay.inGroup) reportSyncPlay(SendCommandType.UNPAUSE, player.exo.currentPosition)
+            }
+            PlaystateCommand.SEEK -> request.seekPositionTicks?.let { ticks ->
+                val target = seekToMs(ticks / PlaybackService.TICKS_PER_MS)
+                if (app.syncPlay.inGroup) reportSyncPlay(SendCommandType.SEEK, target)
+            }
             PlaystateCommand.REWIND -> seekBy(-settings.skipBackMs)
             PlaystateCommand.FAST_FORWARD -> seekBy(settings.skipForwardMs)
             PlaystateCommand.PLAY_PAUSE -> togglePause()
@@ -688,14 +716,15 @@ class PlayerScreen(
         }
     }
 
-    /** Seeks to a remote position, clamped to the film: a server can name a spot past the end. */
-    private fun seekToMs(positionMs: Long) {
+    /** Seeks to a remote position, clamped to the film: a server can name a spot past the end. Returns the clamped target. */
+    private fun seekToMs(positionMs: Long): Long {
         val end = durationMs()
         val target = if (end > 0) positionMs.coerceIn(0, end) else positionMs.coerceAtLeast(0)
         player.exo.seekTo(target)
         updateProgress()
         if (reporter.started) reporter.progress()
         chrome.scheduleHide()
+        return target
     }
 
     /**
@@ -705,9 +734,12 @@ class PlayerScreen(
      * there is nothing before it.
      */
     private fun playPrevious() {
-        // As in playNext: in a group the server's PlayItem broadcast drives the switch here
-        app.syncPlay.currentPlaylistItemId?.takeIf { app.syncPlay.inGroup }?.let { playlistItemId ->
-            scope.launch { runCatching { session.syncPlayPreviousItem(playlistItemId) } }
+        // As in playNext: in a group the server's PlayItem broadcast drives the switch here —
+        // unless the group playlist has no previous item, when the local switch below (and its
+        // SetNewQueue) moves the group instead of asking the server for an item it doesn't hold
+        val groupPlaylistItemId = app.syncPlay.currentPlaylistItemId.takeIf { app.syncPlay.inGroup }
+        if (groupPlaylistItemId != null && app.syncPlay.groupHasPrevious) {
+            scope.launch { runCatching { session.syncPlayPreviousItem(groupPlaylistItemId) } }
             return
         }
         queue?.peekPrevious()?.let { id -> queueItems[id] }?.let { previous ->
@@ -855,7 +887,11 @@ class PlayerScreen(
 
     /** Loads the group's new item where the old one played, paused unless the group is playing it. */
     private fun playSyncPlayItem(action: SyncPlayAction.PlayItem) {
-        if (action.itemId.toString() == item.id) return
+        if (action.itemId.toString() == item.id) {
+            // Already loaded: no STATE_READY is coming, so a waiting group still needs its Ready here
+            if (app.syncPlay.groupState == GroupStateType.WAITING) reportSyncPlayReady()
+            return
+        }
         scope.launch {
             val target = try {
                 session.item(action.itemId.toString())
@@ -864,6 +900,9 @@ class PlayerScreen(
             } catch (e: Exception) {
                 return@launch
             }
+            // A newer group item (or a local start) superseded this fetch while it ran: starting
+            // it now would drag the group back to the stale item with its SetNewQueue
+            if (app.syncPlay.currentItemId != action.itemId) return@launch
             episodePanel.close()
             chapterPanel.close()
             menus.close()
@@ -1025,10 +1064,10 @@ class PlayerScreen(
         close()
     }
 
-    /** Stops, reports where it stopped, and goes back. */
+    /** Stops, reports where it stopped, and goes back. Removes this screen itself, never whatever covers it (the groups page). */
     private fun close() {
         if (activity.isFinishing) return
-        activity.pop()
+        activity.closeScreen(this)
     }
 
     override fun destroy() {
@@ -1066,3 +1105,11 @@ class PlayerScreen(
  * restarts stay silent and a reported item's restarts keep reporting.
  */
 internal fun playbackReported(reported: Boolean?, inherited: Boolean): Boolean = reported ?: inherited
+
+/**
+ * Whether a group queue update may say Ready at once: only when it starts no new item. A
+ * [SyncPlayAction.PlayItem] fetches and loads asynchronously, so an immediate Ready would name
+ * the new playlist item while the old item is still loaded; the new item reports Ready from
+ * STATE_READY once buffered. Same-item and late-queue updates (no action, or a seek) are safe.
+ */
+internal fun reportReadyImmediately(action: SyncPlayAction?): Boolean = action !is SyncPlayAction.PlayItem
