@@ -48,7 +48,9 @@ class LiveUpdatesBufferTest {
         socket.emit("queue-2")
 
         awaitCount(received, 3)
-        assertEquals(listOf("queue-1", "state-1", "queue-2"), received.toList())
+        // Both subscriptions run concurrently, so their merged order is not the emit order;
+        // what matters is that none of the burst was lost (the unbuffered flow drops it).
+        assertEquals(setOf("queue-1", "state-1", "queue-2"), received.toSet())
         job.cancelAndJoin()
     }
 
