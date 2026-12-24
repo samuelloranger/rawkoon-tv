@@ -87,4 +87,5 @@ object Icon {
     const val CHEVRON_UP = "\uf077"
     const val CHEVRON_DOWN = "\uf078"
     const val EYE = "\uf06e"
+    const val USERS = "\uf0c0"
 }

@@ -298,4 +298,28 @@
     <string name="setting_licences">Open-source licences</string>
     <string name="licence_app">RawkoonTV</string>
     <string name="licence_uses">Built with</string>
+
+    <!-- SyncPlay groups -->
+    <string name="syncplay_title">Watch together</string>
+    <string name="syncplay_create">Create a group</string>
+    <string name="syncplay_leave">Leave group</string>
+    <string name="syncplay_refresh">Refresh</string>
+    <string name="syncplay_no_groups">No open groups yet. Create one, or ask someone to start one, then refresh.</string>
+    <string name="syncplay_loading">Looking for groups…</string>
+    <string name="syncplay_in_group">In “%1$s” · %2$d watching</string>
+    <string name="syncplay_watching_with">Watching together · %1$d</string>
+    <string name="syncplay_watching">Watching together</string>
+    <string name="syncplay_group_name">%1$s\'s group</string>
+    <string name="syncplay_state_playing">Playing</string>
+    <string name="syncplay_state_paused">Paused</string>
+    <string name="syncplay_state_waiting">Waiting for everyone</string>
+    <string name="syncplay_state_idle">Idle</string>
+    <string name="syncplay_ignore_wait">Don\'t wait for everyone</string>
+    <string name="syncplay_error">Could not reach SyncPlay groups. Check the server, then refresh.</string>
+    <string name="syncplay_joined">You joined “%1$s”</string>
+    <string name="syncplay_left">You left the group</string>
+    <string name="syncplay_hint">Create a group, or join an open one, then play something: everyone starts together and pause, seek and next stay in sync.</string>
+    <string name="syncplay_current">Your group</string>
+    <string name="syncplay_open_groups">Open groups</string>
+    <string name="syncplay_your_group">Your group</string>
 </resources>

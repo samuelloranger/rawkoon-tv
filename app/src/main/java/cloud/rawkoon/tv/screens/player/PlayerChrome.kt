@@ -62,6 +62,7 @@ class PlayerChrome(
     private val logo = LogoView(context)
     private val title = label(context, 24f, Tokens.textPrimary, Fonts.title(context)).apply { gravity = Gravity.BOTTOM }
     private val subtitle = label(context, 14f, Tokens.textSoft, Fonts.medium(context))
+    private val watching = label(context, 13f, Tokens.accent, Fonts.bold(context)).apply { visibility = View.GONE }
     private val elapsed = label(context, 13f, Tokens.textSoft, Fonts.bold(context))
     private val remaining = label(context, 13f, Tokens.textSoft, Fonts.bold(context)).apply { gravity = Gravity.END }
     private val spinner = ProgressBar(context)
@@ -77,6 +78,7 @@ class PlayerChrome(
     val audioButton = CircleButton(context, Icon.AUDIO, context.getString(R.string.audio))
     val chaptersButton = CircleButton(context, Icon.BOOKMARK, context.getString(R.string.player_chapters))
     val qualityButton = CircleButton(context, Icon.QUALITY, context.getString(R.string.quality))
+    val syncPlayButton = CircleButton(context, Icon.USERS, context.getString(R.string.syncplay_title))
     val rewind = CircleButton(context, Icon.REWIND, context.getString(R.string.rewind, skipBackSeconds))
     val playPause = CircleButton(context, Icon.PAUSE, context.getString(R.string.play_pause), filled = true)
     val forward = CircleButton(context, Icon.FORWARD, context.getString(R.string.forward, skipForwardSeconds))
@@ -117,6 +119,7 @@ class PlayerChrome(
         box.addView(title, fill())
         overlay.addView(box, at(48, 28, context.dp(300), context.dp(48)))
         overlay.addView(subtitle, at(48, 82, context.dp(700), ViewGroup.LayoutParams.WRAP_CONTENT))
+        overlay.addView(watching, at(48, 106, context.dp(700), ViewGroup.LayoutParams.WRAP_CONTENT))
         overlay.addView(clock(context), FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END).apply {
             topMargin = context.dp(22)
             marginEnd = context.dp(32)
@@ -162,7 +165,7 @@ class PlayerChrome(
         }.noClip()
         controls = CenteredRow(
             context,
-            start = group(subtitlesButton, audioButton, chaptersButton, qualityButton, rewind, gapBefore = 4),
+            start = group(subtitlesButton, audioButton, chaptersButton, qualityButton, syncPlayButton, rewind, gapBefore = 5),
             middle = playPause,
             end = group(forward, nextButton, episodesButton, gapBefore = 1),
             gap = 0,
@@ -202,6 +205,12 @@ class PlayerChrome(
             app.images.load("$url&maxWidth=$w", w, h, 0f, contain = true, isCurrent = isCurrent) { logo.bitmap = it }
         }
         subtitle.text = if (target.isEpisode) listOfNotNull(target.episodeLabel, target.title).joinToString(" — ") else target.metaLine()
+    }
+
+    /** The Watching-with-N line for a SyncPlay group, or null when this TV watches alone. */
+    fun setWatching(text: String?) {
+        watching.text = text.orEmpty()
+        watching.visibility = if (text.isNullOrBlank()) View.GONE else View.VISIBLE
     }
 
     fun showSpinner(visible: Boolean) {

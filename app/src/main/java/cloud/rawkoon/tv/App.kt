@@ -14,6 +14,7 @@ import cloud.rawkoon.tv.jellyfin.MediaWords
 import cloud.rawkoon.tv.jellyfin.TmdbIndexStore
 import cloud.rawkoon.tv.launcher.LauncherChannels
 import cloud.rawkoon.tv.launcher.LauncherSyncJob
+import cloud.rawkoon.tv.syncplay.SyncPlayController
 import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,12 @@ class App : Application() {
     /** Each profile's TMDB → Jellyfin index, shared by the Collections row, a shelf page and Home. */
     lateinit var tmdbIndex: TmdbIndexStore
         private set
+
+    /**
+     * The SyncPlay group this profile is in, if any: one controller shared by the groups page
+     * and the player, so membership learned on one is the membership the other plays with.
+     */
+    val syncPlay = SyncPlayController()
 
     /** The last item the player played, so the page below can focus it when the player closes. */
     var lastPlayed: MediaItem? = null

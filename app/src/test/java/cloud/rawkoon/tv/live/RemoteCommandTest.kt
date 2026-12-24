@@ -10,6 +10,14 @@ import org.jellyfin.sdk.model.api.PlayRequest
 import org.jellyfin.sdk.model.api.PlaystateCommand
 import org.jellyfin.sdk.model.api.PlaystateMessage
 import org.jellyfin.sdk.model.api.PlaystateRequest
+import org.jellyfin.sdk.model.api.SendCommand
+import org.jellyfin.sdk.model.api.SendCommandType
+import org.jellyfin.sdk.model.api.SyncPlayCommandMessage
+import org.jellyfin.sdk.model.api.SyncPlayGroupJoinedUpdate
+import org.jellyfin.sdk.model.api.SyncPlayGroupUpdateMessage
+import org.jellyfin.sdk.model.api.GroupInfoDto
+import org.jellyfin.sdk.model.api.GroupStateType
+import java.time.LocalDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -29,6 +37,24 @@ class RemoteCommandTest {
 
         val play = play(UUID.randomUUID())
         assertEquals(RemoteCommand.Play(play), PlayMessage(play, UUID.randomUUID()).toRemoteCommand())
+    }
+
+    @Test
+    fun `a syncplay command and group update arrive as remote commands`() {
+        val now = LocalDateTime.of(2026, 1, 1, 12, 0)
+        val send = SendCommand(UUID.randomUUID(), UUID.randomUUID(), now, 10_000_000L, SendCommandType.UNPAUSE, now)
+        assertEquals(
+            RemoteCommand.SyncPlayCommand(send),
+            SyncPlayCommandMessage(send, UUID.randomUUID()).toRemoteCommand(),
+        )
+
+        val groupId = UUID.randomUUID()
+        val info = GroupInfoDto(groupId, "Movie night", GroupStateType.IDLE, listOf("Alex"), now)
+        val update = SyncPlayGroupJoinedUpdate(groupId, info)
+        assertEquals(
+            RemoteCommand.SyncPlayGroup(update),
+            SyncPlayGroupUpdateMessage(update, UUID.randomUUID()).toRemoteCommand(),
+        )
     }
 
     @Test

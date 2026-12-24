@@ -187,6 +187,22 @@ class MainActivity : Activity() {
         syncLive()
     }
 
+    /**
+     * Removes [screen] itself, wherever it sits: the top goes through the usual back move, a
+     * covered screen (the player under the groups page) simply goes, leaving the page on top
+     * and its socket untouched. A player closing itself must never pop whatever covers it.
+     */
+    fun closeScreen(screen: Screen) {
+        val index = stack.indexOf(screen)
+        if (index < 0) return
+        if (index == stack.lastIndex) {
+            pop()
+            return
+        }
+        stack.removeAt(index)
+        hide(screen, back = false, stageOnly = false) { remove(screen) }
+    }
+
     fun pop() {
         if (stack.size <= 1) {
             finish()
@@ -269,6 +285,12 @@ class MainActivity : Activity() {
         if (top.remoteSession?.remoteKey() != key) return
         when (command) {
             is RemoteCommand.Play -> command.request.remotePlaySpec()?.let(::playRemote)
+            // SyncPlay commands drive the player wherever it sits in the stack: with the groups
+            // page open over it, the top page would update the controller but drop the player
+            // actions, and the hidden player would play on diverged. The top page still reloads
+            // its group list from the SYNCPLAY live event this update also raises.
+            is RemoteCommand.SyncPlayGroup, is RemoteCommand.SyncPlayCommand ->
+                (stack.lastOrNull { it is PlayerScreen } ?: top).onRemoteCommand(command)
             else -> top.onRemoteCommand(command)
         }
     }
@@ -293,10 +315,14 @@ class MainActivity : Activity() {
                 return@launch
             }
             if (stack.lastOrNull() !== top || top.remoteSession?.remoteKey() != key) return@launch
-            // Cleared before the push, whose syncLive would otherwise cancel this job as a page change
+            // Cleared before the push/pop, whose syncLive would otherwise cancel this job as a page change
             remotePlay = null
-            if (top is PlayerScreen) {
-                top.playRemote(item, spec.startMs, spec.audioStreamIndex, spec.subtitleStreamIndex, spec.mediaSourceId)
+            // A player already up — on top, or covered by the groups page — takes the item itself:
+            // stacking a second player would leave the hidden one playing diverged behind it
+            val existing = stack.lastOrNull { it is PlayerScreen && it.remoteSession?.remoteKey() == key } as? PlayerScreen
+            if (existing != null) {
+                if (existing !== top) popTo { it === existing }
+                existing.playRemote(item, spec.startMs, spec.audioStreamIndex, spec.subtitleStreamIndex, spec.mediaSourceId)
             } else {
                 push(PlayerScreen(this@MainActivity, session, item, spec.startMs, spec.audioStreamIndex, spec.subtitleStreamIndex, spec.mediaSourceId))
             }

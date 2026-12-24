@@ -1,11 +1,38 @@
 package cloud.rawkoon.tv.screens.player
 
+import cloud.rawkoon.tv.screens.groupItemReadySuppressed
 import cloud.rawkoon.tv.screens.playbackReported
+import cloud.rawkoon.tv.screens.reportReadyImmediately
+import cloud.rawkoon.tv.syncplay.SyncPlayAction
+import java.util.UUID
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackReportingTest {
+    @Test
+    fun `ready is immediate unless the update starts a new item`() {
+        // A PlayItem's fetch/load is still running: its Ready waits for STATE_READY, or it would
+        // name the new item against the old one still loaded. Everything else — a late queue
+        // update naming this item, a seek, membership — may say Ready now
+        assertFalse(reportReadyImmediately(SyncPlayAction.PlayItem(UUID.randomUUID(), null, 0, playing = false)))
+        assertTrue(reportReadyImmediately(null))
+        assertTrue(reportReadyImmediately(SyncPlayAction.SeekTo(5_000)))
+        assertTrue(reportReadyImmediately(SyncPlayAction.MembershipChanged))
+        assertTrue(reportReadyImmediately(SyncPlayAction.Pause))
+    }
+
+    @Test
+    fun `ready is suppressed while a group item fetch has not replaced the loaded stream`() {
+        // STATE_READY of the old item during a PlayItem fetch must not report Ready naming the
+        // new playlist item at the old position; once the pending stream is the loaded one it may
+        assertTrue(groupItemReadySuppressed(pendingGroupItemId = "new", loadedStreamItemId = "old"))
+        assertTrue(groupItemReadySuppressed(pendingGroupItemId = "new", loadedStreamItemId = null))
+        assertFalse(groupItemReadySuppressed(pendingGroupItemId = "new", loadedStreamItemId = "new"))
+        assertFalse(groupItemReadySuppressed(pendingGroupItemId = null, loadedStreamItemId = "old"))
+        assertFalse(groupItemReadySuppressed(pendingGroupItemId = null, loadedStreamItemId = null))
+    }
+
     @Test
     fun `a start that says nothing inherits the decision before it`() {
         // The screen's own item and its track/quality restarts: a source trailer's screen

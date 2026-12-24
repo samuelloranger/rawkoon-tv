@@ -23,6 +23,7 @@ import org.jellyfin.sdk.api.client.extensions.libraryApi
 import org.jellyfin.sdk.api.client.extensions.remoteImageApi
 import org.jellyfin.sdk.api.client.extensions.showApi
 import org.jellyfin.sdk.api.client.extensions.suggestionApi
+import org.jellyfin.sdk.api.client.extensions.syncPlayApi
 import org.jellyfin.sdk.api.client.extensions.userApi
 import org.jellyfin.sdk.api.client.extensions.userDataApi
 import org.jellyfin.sdk.api.client.extensions.userViewApi
@@ -31,8 +32,19 @@ import org.jellyfin.sdk.model.ClientInfo
 import org.jellyfin.sdk.model.api.BaseItemDto
 import org.jellyfin.sdk.model.api.CollectionType
 import org.jellyfin.sdk.model.api.ImageType
+import org.jellyfin.sdk.model.api.BufferRequestDto
+import org.jellyfin.sdk.model.api.GroupInfoDto
+import org.jellyfin.sdk.model.api.IgnoreWaitRequestDto
 import org.jellyfin.sdk.model.api.ItemFields
+import org.jellyfin.sdk.model.api.JoinGroupRequestDto
 import org.jellyfin.sdk.model.api.MediaType
+import org.jellyfin.sdk.model.api.NewGroupRequestDto
+import org.jellyfin.sdk.model.api.NextItemRequestDto
+import org.jellyfin.sdk.model.api.PingRequestDto
+import org.jellyfin.sdk.model.api.PlayRequestDto
+import org.jellyfin.sdk.model.api.PreviousItemRequestDto
+import org.jellyfin.sdk.model.api.ReadyRequestDto
+import org.jellyfin.sdk.model.api.SeekRequestDto
 import org.jellyfin.sdk.model.api.UpdateUserItemDataDto
 import org.jellyfin.sdk.model.api.request.GetEpisodesRequest
 import org.jellyfin.sdk.model.api.request.GetItemsRequest
@@ -317,6 +329,68 @@ class JellyfinSession(context: Context, val profile: Profile) {
         if (type != ImageType.BACKDROP) return
         val count = api.libraryApi.getItem(itemId = itemId, userId = userId).content.backdropImageTags.orEmpty().size
         if (count > 1) api.imageApi.updateItemImageIndex(itemId, type, count - 1, 0)
+    }
+
+    // SyncPlay groups: the server owns membership and the playlist; the socket brings the updates.
+
+    suspend fun syncPlayGroups(): List<GroupInfoDto> = api.syncPlayApi.syncPlayGetGroups().content
+
+    suspend fun syncPlayGroup(id: UUID): GroupInfoDto = api.syncPlayApi.syncPlayGetGroup(id).content
+
+    suspend fun syncPlayCreateGroup(name: String): GroupInfoDto =
+        api.syncPlayApi.syncPlayCreateGroup(NewGroupRequestDto(name)).content
+
+    suspend fun syncPlayJoinGroup(id: UUID) {
+        api.syncPlayApi.syncPlayJoinGroup(JoinGroupRequestDto(id))
+    }
+
+    suspend fun syncPlayLeaveGroup() {
+        api.syncPlayApi.syncPlayLeaveGroup()
+    }
+
+    suspend fun syncPlayReady(request: ReadyRequestDto) {
+        api.syncPlayApi.syncPlayReady(request)
+    }
+
+    suspend fun syncPlayBuffering(request: BufferRequestDto) {
+        api.syncPlayApi.syncPlayBuffering(request)
+    }
+
+    suspend fun syncPlayPing(pingMs: Long) {
+        api.syncPlayApi.syncPlayPing(PingRequestDto(pingMs))
+    }
+
+    suspend fun syncPlayPause() {
+        api.syncPlayApi.syncPlayPause()
+    }
+
+    suspend fun syncPlayUnpause() {
+        api.syncPlayApi.syncPlayUnpause()
+    }
+
+    suspend fun syncPlaySeek(positionTicks: Long) {
+        api.syncPlayApi.syncPlaySeek(SeekRequestDto(positionTicks))
+    }
+
+    suspend fun syncPlayStop() {
+        api.syncPlayApi.syncPlayStop()
+    }
+
+    suspend fun syncPlaySetIgnoreWait(ignoreWait: Boolean) {
+        api.syncPlayApi.syncPlaySetIgnoreWait(IgnoreWaitRequestDto(ignoreWait))
+    }
+
+    /** Makes [itemIds] the group's playlist, starting at [position]index from [startPositionTicks]. */
+    suspend fun syncPlaySetNewQueue(itemIds: List<UUID>, position: Int, startPositionTicks: Long) {
+        api.syncPlayApi.syncPlaySetNewQueue(PlayRequestDto(itemIds, position, startPositionTicks))
+    }
+
+    suspend fun syncPlayNextItem(playlistItemId: UUID) {
+        api.syncPlayApi.syncPlayNextItem(NextItemRequestDto(playlistItemId))
+    }
+
+    suspend fun syncPlayPreviousItem(playlistItemId: UUID) {
+        api.syncPlayApi.syncPlayPreviousItem(PreviousItemRequestDto(playlistItemId))
     }
 
     companion object {

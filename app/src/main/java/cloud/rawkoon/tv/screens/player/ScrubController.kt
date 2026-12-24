@@ -22,6 +22,8 @@ class ScrubController(
     private val loader: TrickplayLoader,
     private val main: Handler,
     private val refresh: () -> Unit,
+    /** A committed scrub seek, for whoever else should hear about it (a SyncPlay group). */
+    private val onSeek: (Long) -> Unit = {},
 ) {
     /** The thumbnails for the current item, once Jellyfin has said whether it has any. */
     var trickplay: Trickplay? = null
@@ -93,6 +95,7 @@ class ScrubController(
         seekBar.scrubMs = null
         clearThumb()
         exo.seekTo(target)
+        onSeek(target)
         refresh()
         chrome.scheduleHide()
     }

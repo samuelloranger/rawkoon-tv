@@ -89,13 +89,23 @@ class LiveEventsTest {
     @Test
     fun `each page opens only the connections it follows`() {
         val jellyfin = LivePage.entries.filter { it.followsJellyfin }.toSet()
-        assertEquals(setOf(LivePage.HOME, LivePage.DETAILS, LivePage.SEASON, LivePage.FAVORITES, LivePage.LIBRARY, LivePage.DISCOVER_DETAILS, LivePage.SHELVES), jellyfin)
+        assertEquals(setOf(LivePage.HOME, LivePage.DETAILS, LivePage.SEASON, LivePage.FAVORITES, LivePage.LIBRARY, LivePage.DISCOVER_DETAILS, LivePage.SHELVES, LivePage.SYNCPLAY), jellyfin)
         // Discover keeps Rawkoon's streams for toasts without a Jellyfin socket; the player has neither
         assertFalse(LivePage.DISCOVER.followsJellyfin)
         assertTrue(LivePage.DISCOVER.followsRawkoon)
         assertFalse(LivePage.OTHER.followsJellyfin)
         assertFalse(LivePage.OTHER.followsRawkoon)
-        assertEquals(setOf(LiveKind.USER_DATA, LiveKind.LIBRARY), LiveKind.JELLYFIN)
+        assertEquals(setOf(LiveKind.USER_DATA, LiveKind.LIBRARY, LiveKind.SYNCPLAY), LiveKind.JELLYFIN)
+    }
+
+    @Test
+    fun `a group change reaches only the groups page`() {
+        assertTrue(LivePage.SYNCPLAY.reactsTo(LiveKind.SYNCPLAY))
+        assertTrue(LivePage.SYNCPLAY.followsJellyfin)
+        assertFalse(LivePage.SYNCPLAY.reactsTo(LiveKind.LIBRARY))
+        for (page in LivePage.entries - LivePage.SYNCPLAY) {
+            assertFalse("$page must not reload for a group change", page.reactsTo(LiveKind.SYNCPLAY))
+        }
     }
 
     @Test

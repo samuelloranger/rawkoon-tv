@@ -11,6 +11,7 @@ import org.jellyfin.sdk.model.api.UserDataChangeInfo
 enum class LiveKind(val fromRawkoon: Boolean = false) {
     USER_DATA,
     LIBRARY,
+    SYNCPLAY,
     RAWKOON_LANDED(fromRawkoon = true),
     REQUEST_CHANGED(fromRawkoon = true),
     ;
@@ -35,19 +36,26 @@ enum class LivePage {
     DISCOVER_DETAILS,
     /** A page of shelves: their covers follow the library and Rawkoon's own changes. */
     SHELVES,
+    /** The SyncPlay groups page: its list and membership follow group updates. */
+    SYNCPLAY,
     OTHER,
     ;
 
     /** Pages list what they show, so an addition or removal matters to them; a favorites list only follows the user's own data. */
-    fun reactsTo(kind: LiveKind): Boolean = when (this) {
-        HOME -> true
-        DETAILS, SEASON, LIBRARY -> !kind.fromRawkoon
-        // A shelf's covers and marks come from the library; its own edits arrive with the next visit
-        SHELVES -> kind == LiveKind.LIBRARY
-        FAVORITES -> kind == LiveKind.USER_DATA
-        // Not the user's watched state: the page shows neither
-        DISCOVER_DETAILS -> kind != LiveKind.USER_DATA
-        DISCOVER, OTHER -> false
+    fun reactsTo(kind: LiveKind): Boolean = when {
+        // Only the groups page reloads for a group change; library pages keep their own rules below
+        kind == LiveKind.SYNCPLAY -> this == SYNCPLAY
+        this == SYNCPLAY -> false
+        else -> when (this) {
+            HOME -> true
+            DETAILS, SEASON, LIBRARY -> !kind.fromRawkoon
+            // A shelf's covers and marks come from the library; its own edits arrive with the next visit
+            SHELVES -> kind == LiveKind.LIBRARY
+            FAVORITES -> kind == LiveKind.USER_DATA
+            // Not the user's watched state: the page shows neither
+            DISCOVER_DETAILS -> kind != LiveKind.USER_DATA
+            DISCOVER, OTHER, SYNCPLAY -> false
+        }
     }
 
     /** Whether the Jellyfin socket is worth keeping open for this page. */

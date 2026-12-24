@@ -29,6 +29,10 @@ Versions 1-2 were a [Wholphin](https://github.com/damontecres/Wholphin) fork; 3+
   transcode, trickplay thumbnails, and progress reported back to Jellyfin. Intros, recaps, previews
   and credits can show a skip button, skip by themselves or be left alone; the next episode plays
   after a countdown, with an optional "Are you still watching?".
+- **Watch together.** Jellyfin SyncPlay groups: create a group or join an open one from Settings
+  (under Playback) or from the player's Watch together button, then play something. Everyone
+  starts together once all TVs are buffered, and pause, seek and next stay in sync. The player
+  shows who is watching with you.
 - **Settings.** Skip amounts, subtitle style, audio passthrough and downmix, HDR format overrides,
   max bitrate and resolution, matching the TV's refresh rate to the video, the clock, and clearing
   the image cache.
