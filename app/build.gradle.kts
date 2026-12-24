@@ -154,10 +154,11 @@ dependencies {
     // Spring glides for rows and columns (Glide.kt)
     implementation("androidx.dynamicanimation:dynamicanimation:1.1.0")
 
-    // The player: the Media3 and ffmpeg decoder versions used by Jellyfin Android TV.
-    implementation("androidx.media3:media3-exoplayer:1.11.1")
-    implementation("androidx.media3:media3-exoplayer-hls:1.11.1")
-    implementation("androidx.media3:media3-ui:1.11.1")
+    // The player: the Media3 and ffmpeg decoder versions used by Jellyfin Android TV. Not 1.12 until
+    // ass-media runs on it (NegativeTfdt.kt covers what it would fix).
+    implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
+    implementation("androidx.media3:media3-ui:1.11.2")
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     // libass for ASS/SSA subtitles, as Jellyfin Android TV 0.20 draws them
     implementation("io.github.peerless2012:ass-media:0.5.1")
