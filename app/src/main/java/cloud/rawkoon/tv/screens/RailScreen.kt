@@ -1,6 +1,7 @@
 package cloud.rawkoon.tv.screens
 
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -35,7 +36,13 @@ import cloud.rawkoon.tv.ui.whileAttachedOnFocusChange
  * it, which dims the page while open. Home, details and seasons all build on it.
  */
 abstract class RailScreen(activity: MainActivity, val session: JellyfinSession, val active: Destination) : Screen(activity) {
-    final override val view = FrameLayout(context)
+    final override val view = object : FrameLayout(context) {
+        /** A touch on the page beside the rail ends any touch-mode hand-off from the open rail. */
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            if (event.actionMasked == MotionEvent.ACTION_DOWN && event.x >= context.dp(Tokens.RAIL_OPEN_W)) rail.onTouchOutside()
+            return super.dispatchTouchEvent(event)
+        }
+    }
 
     /** Every rail page shows its profile's library, so another app may control the TV through it. */
     override val remoteSession: JellyfinSession get() = session

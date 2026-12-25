@@ -158,7 +158,11 @@ class SettingsScreen(activity: MainActivity, private val profileId: String? = nu
         paneStack.addView(pane, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         val tab = CategoryTab(context, glyph, string(titleRes)) { selectCategory(index, animate = true) }
-        tab.setOnClickListener { focusActivePane() }
+        tab.setOnClickListener {
+            // A pointer tap doesn't focus the tab in touch mode, so select here too
+            selectCategory(index, animate = true)
+            focusActivePane()
+        }
         categories += tab
         categoryColumn.addView(tab, LinearLayout.LayoutParams(context.dp(CATEGORY_WIDTH), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = context.dp(2)
