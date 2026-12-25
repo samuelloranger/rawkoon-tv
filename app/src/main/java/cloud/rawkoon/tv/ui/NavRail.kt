@@ -3,6 +3,7 @@ package cloud.rawkoon.tv.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -14,7 +15,8 @@ import cloud.rawkoon.tv.data.Images
 /**
  * The Wholphin-style drawer: a column of icons always on screen, which opens with its labels when
  * focus enters it. The rail is always laid out at its open width; opening only scales its
- * background and fades the labels in, so it costs no layout.
+ * background and fades the labels in, so it costs no layout. Closed, it only takes touches in its
+ * visible strip, so taps on the page beside it land on the page.
  */
 @SuppressLint("ViewConstructor")
 class NavRail(
@@ -35,6 +37,8 @@ class NavRail(
     private val order by lazy { items.values.toList() }
     private val fades = mutableListOf<View>()
     private val closedScale = Tokens.RAIL_W.toFloat() / Tokens.RAIL_OPEN_W
+    private val closedWidth = context.dp(Tokens.RAIL_W)
+    private var touchOpen = false
     var isOpen = false
         private set
 
@@ -73,7 +77,12 @@ class NavRail(
         addView(column, LayoutParams(context.dp(Tokens.RAIL_OPEN_W), LayoutParams.MATCH_PARENT))
         fades.forEach { it.alpha = 0f }
 
-        whileAttachedOnFocusChange { now -> setOpen(now != null && isInside(now)) }
+        whileAttachedOnFocusChange { now ->
+            // Entering touch mode clears focus before the tap arrives: let that tap reach the open rail
+            // even though the rail closes now, then forget it once the gesture ends.
+            touchOpen = now == null && isInTouchMode && isOpen
+            setOpen(now != null && isInside(now))
+        }
     }
 
     /** Paper Noir brand: the raccoon and a flat Bricolage wordmark on the dark rail. */
@@ -115,6 +124,27 @@ class NavRail(
     }
 
     /**
+     * The rail's entries keep their open width when closed, so a tap past the visible icons would
+     * still hit an invisible row. Drop those touches while closed and let the page behind take them.
+     */
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!railReceivesTouch(event.x, isOpen || touchOpen, closedWidth)) return false
+        val handled = super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) touchOpen = false
+        return handled
+    }
+
+    /** A touch landed on the page outside the rail: any touch-mode hand-off from the open rail is over. */
+    fun onTouchOutside() {
+        touchOpen = false
+    }
+
+    override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
+        super.onWindowFocusChanged(hasWindowFocus)
+        if (!hasWindowFocus) touchOpen = false
+    }
+
+    /**
      * Coming from the page, only Left enters the rail, and only on the current destination, as in
      * Wholphin. The rail is laid out at its open width even when closed, so without this its
      * entries would compete with the page's own views for up and down moves.
@@ -149,3 +179,7 @@ class NavRail(
         return false
     }
 }
+
+/** True when a touch at [x] (local to the rail) belongs to it: all while open, only the visible strip while closed. */
+internal fun railReceivesTouch(x: Float, isOpen: Boolean, closedWidth: Int): Boolean =
+    isOpen || x < closedWidth
