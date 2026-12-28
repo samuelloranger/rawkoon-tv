@@ -37,10 +37,19 @@ import cloud.rawkoon.tv.ui.whileAttachedOnFocusChange
  */
 abstract class RailScreen(activity: MainActivity, val session: JellyfinSession, val active: Destination) : Screen(activity) {
     final override val view = object : FrameLayout(context) {
-        /** A touch on the page beside the rail ends any touch-mode hand-off from the open rail. */
+        /** Any touch outside the rail, gesture end or non-touch event ends its open-rail hand-off. */
         override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-            if (event.actionMasked == MotionEvent.ACTION_DOWN && event.x >= context.dp(Tokens.RAIL_OPEN_W)) rail.onTouchOutside()
-            return super.dispatchTouchEvent(event)
+            val action = event.actionMasked
+            if (action == MotionEvent.ACTION_DOWN && event.x >= context.dp(Tokens.RAIL_OPEN_W)) rail.onTouchOutside()
+            if (action == MotionEvent.ACTION_SCROLL) rail.onNonTouch()
+            val handled = super.dispatchTouchEvent(event)
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) rail.onGestureEnded()
+            return handled
+        }
+
+        override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+            rail.onNonTouch()
+            return super.dispatchGenericMotionEvent(event)
         }
     }
 

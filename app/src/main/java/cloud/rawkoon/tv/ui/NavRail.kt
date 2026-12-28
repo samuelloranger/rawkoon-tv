@@ -38,7 +38,7 @@ class NavRail(
     private val fades = mutableListOf<View>()
     private val closedScale = Tokens.RAIL_W.toFloat() / Tokens.RAIL_OPEN_W
     private val closedWidth = context.dp(Tokens.RAIL_W)
-    private var touchOpen = false
+    private val touch = NavRailTouchState(closedWidth)
     var isOpen = false
         private set
 
@@ -80,7 +80,7 @@ class NavRail(
         whileAttachedOnFocusChange { now ->
             // Entering touch mode clears focus before the tap arrives: let that tap reach the open rail
             // even though the rail closes now, then forget it once the gesture ends.
-            touchOpen = now == null && isInTouchMode && isOpen
+            touch.onFocusChanged(focusCleared = now == null, inTouchMode = isInTouchMode, railOpen = isOpen)
             setOpen(now != null && isInside(now))
         }
     }
@@ -128,20 +128,37 @@ class NavRail(
      * still hit an invisible row. Drop those touches while closed and let the page behind take them.
      */
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (!railReceivesTouch(event.x, isOpen || touchOpen, closedWidth)) return false
+        val kind = railTouchKind(event.actionMasked)
+        if (!touch.receives(event.x, isOpen, kind)) return false
         val handled = super.dispatchTouchEvent(event)
-        if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) touchOpen = false
+        touch.afterDispatch(kind, handled)
         return handled
+    }
+
+    /** Wheel, scroll or hover input ends any touch-mode hand-off from the open rail. */
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        touch.onNonTouch()
+        return super.dispatchGenericMotionEvent(event)
     }
 
     /** A touch landed on the page outside the rail: any touch-mode hand-off from the open rail is over. */
     fun onTouchOutside() {
-        touchOpen = false
+        touch.onTouchOutside()
+    }
+
+    /** The gesture ended at the page root: any touch-mode hand-off from the open rail is over. */
+    fun onGestureEnded() {
+        touch.onGestureEnded()
+    }
+
+    /** Non-touch input reached the page root: any touch-mode hand-off from the open rail is over. */
+    fun onNonTouch() {
+        touch.onNonTouch()
     }
 
     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
         super.onWindowFocusChanged(hasWindowFocus)
-        if (!hasWindowFocus) touchOpen = false
+        if (!hasWindowFocus) touch.onWindowFocusLost()
     }
 
     /**
@@ -183,3 +200,51 @@ class NavRail(
 /** True when a touch at [x] (local to the rail) belongs to it: all while open, only the visible strip while closed. */
 internal fun railReceivesTouch(x: Float, isOpen: Boolean, closedWidth: Int): Boolean =
     isOpen || x < closedWidth
+
+internal enum class RailTouchKind { DOWN, MOVE, UP, CANCEL, NON_TOUCH }
+
+private fun railTouchKind(action: Int): RailTouchKind = when (action) {
+    MotionEvent.ACTION_DOWN -> RailTouchKind.DOWN
+    MotionEvent.ACTION_UP -> RailTouchKind.UP
+    MotionEvent.ACTION_CANCEL -> RailTouchKind.CANCEL
+    MotionEvent.ACTION_MOVE, MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> RailTouchKind.MOVE
+    else -> RailTouchKind.NON_TOUCH
+}
+
+/**
+ * The open rail's touch-mode hand-off: entering touch mode clears focus before the tap arrives, so
+ * the gesture that did it must still reach the rail even though focus loss closes it. The hand-off
+ * lasts one gesture and is dropped on any unhandled touch, gesture end, outside touch or non-touch event.
+ */
+internal class NavRailTouchState(private val closedWidth: Int) {
+    private var handOff = false
+
+    fun onFocusChanged(focusCleared: Boolean, inTouchMode: Boolean, railOpen: Boolean) {
+        handOff = focusCleared && inTouchMode && railOpen
+    }
+
+    fun onTouchOutside() {
+        handOff = false
+    }
+
+    fun onGestureEnded() {
+        handOff = false
+    }
+
+    fun onNonTouch() {
+        handOff = false
+    }
+
+    fun onWindowFocusLost() {
+        handOff = false
+    }
+
+    fun receives(x: Float, isOpen: Boolean, kind: RailTouchKind): Boolean {
+        if (kind == RailTouchKind.NON_TOUCH) handOff = false
+        return railReceivesTouch(x, isOpen || handOff, closedWidth)
+    }
+
+    fun afterDispatch(kind: RailTouchKind, handled: Boolean) {
+        if (kind == RailTouchKind.UP || kind == RailTouchKind.CANCEL || (kind == RailTouchKind.DOWN && !handled)) handOff = false
+    }
+}
