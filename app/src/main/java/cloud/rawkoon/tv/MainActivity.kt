@@ -166,6 +166,7 @@ class MainActivity : Activity() {
             } else {
                 root.addView(s.view, fill())
                 s.view.visibility = View.GONE
+                covered.cover(s)
             }
         }
         syncLive()
@@ -364,8 +365,9 @@ class MainActivity : Activity() {
         val view = screen.view
         if (view.parent == null) root.addView(view, fill())
         forEachArt(view) { it.restore() }
-        // A page coming back while it was still leaving takes keys again
-        leaving.remove(screen)?.let { (view as ViewGroup).descendantFocusability = it }
+        // A page coming back takes focus again, even one that was still leaving
+        leaving.remove(screen)
+        covered.uncover(screen)
         view.visibility = View.VISIBLE
         val stage = screen.stage
         // Either part may have been left halfway by an entrance or an exit cut short
@@ -389,8 +391,15 @@ class MainActivity : Activity() {
         moving.animate().startDelay = 0
     }
 
-    /** Pages fading out, with the focusability each had; destroyed with the activity if that comes first. */
-    private val leaving = LinkedHashMap<Screen, Int>()
+    /** Pages fading out; destroyed with the activity if that comes first. */
+    private val leaving = LinkedHashSet<Screen>()
+
+    /** Every page under the top one, or on its way out, until it is shown again. */
+    private val covered = CoveredPages<Screen>(
+        { (it.view as ViewGroup).descendantFocusability },
+        { screen, value -> (screen.view as ViewGroup).descendantFocusability = value },
+        blocked = ViewGroup.FOCUS_BLOCK_DESCENDANTS,
+    )
 
     /** True when [from] and [to] share the chrome over their stage (two rail pages): only the stages move. */
     private fun sharesChrome(from: Screen, to: Screen) = from.stage != null && to.stage != null
@@ -406,8 +415,10 @@ class MainActivity : Activity() {
         if (screen in leaving) return then()
         val view = screen.view
         val moving = screen.stage?.takeIf { stageOnly } ?: view
+        // From now on keys and late loads go to the page coming in, not to this one
+        covered.cover(screen)
         val done = {
-            leaving.remove(screen)?.let { (view as ViewGroup).descendantFocusability = it }
+            leaving.remove(screen)
             view.visibility = View.GONE
             listOfNotNull(view, screen.stage).forEach {
                 it.animate().cancel()
@@ -417,9 +428,7 @@ class MainActivity : Activity() {
             then()
         }
         if (!screen.slides || view.visibility != View.VISIBLE) return done()
-        // Keys during the fade go to the page coming in, not to this one
-        leaving[screen] = (view as ViewGroup).descendantFocusability
-        view.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        leaving += screen
         // An entrance still running may be on the other part: settle both before the exit starts
         listOfNotNull(view, screen.stage).forEach {
             it.animate().cancel()
@@ -440,9 +449,10 @@ class MainActivity : Activity() {
 
     private fun remove(screen: Screen) {
         // A page still fading out goes now: its fade's end action must not remove it a second time
-        if (leaving.remove(screen) != null) listOfNotNull(screen.view, screen.stage).forEach { it.animate().cancel() }
+        if (leaving.remove(screen)) listOfNotNull(screen.view, screen.stage).forEach { it.animate().cancel() }
         screen.destroy()
         root.removeView(screen.view)
+        covered.forget(screen)
         watchRemoved(screen)
     }
 
@@ -527,7 +537,7 @@ class MainActivity : Activity() {
         live.disconnect()
         rawkoonLive.disconnect()
         liveScope.cancel()
-        val fading = leaving.keys.toList()
+        val fading = leaving.toList()
         fading.forEach { screen -> listOfNotNull(screen.view, screen.stage).forEach { it.animate().cancel() } }
         leaving.clear()
         // A page fading out after a push is still on the stack too: destroy each once

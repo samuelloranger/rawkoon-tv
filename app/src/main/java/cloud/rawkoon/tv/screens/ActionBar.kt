@@ -122,7 +122,9 @@ class ActionBar(private val screen: RailScreen) {
     }
 
     /** Where entering the bar lands: Play when it's shown, else Watched, the first action that remains. */
-    private fun entryTarget(): View = if (primary.isShown) primary else watched
+    // Visibility, not isShown: a page opened by a launcher card focuses before the window is attached,
+    // when nothing counts as shown yet
+    private fun entryTarget(): View = if (primary.visibility == View.VISIBLE) primary else watched
 
     /** Focuses [entryTarget]: a page whose Play is hidden must not land focus on it. */
     fun focusEntry() {
