@@ -39,11 +39,14 @@ import cloud.rawkoon.tv.rawkoon.tmdbBackdrop
 import cloud.rawkoon.tv.ui.Card
 import cloud.rawkoon.tv.ui.CardMenu
 import cloud.rawkoon.tv.ui.Destination
+import cloud.rawkoon.tv.ui.Fonts
 import cloud.rawkoon.tv.ui.Icon
 import cloud.rawkoon.tv.ui.PillButton
+import cloud.rawkoon.tv.ui.Section
 import cloud.rawkoon.tv.ui.Tokens
 import cloud.rawkoon.tv.ui.cardCaption
 import cloud.rawkoon.tv.ui.dp
+import cloud.rawkoon.tv.ui.label
 import cloud.rawkoon.tv.update.InstallState
 import cloud.rawkoon.tv.update.Installer
 import cloud.rawkoon.tv.update.UpdateCheck
@@ -67,7 +70,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * opens at once and refreshes in place.
  */
 class HomeScreen(activity: MainActivity, profile: Profile) :
-    RowsPage(activity, JellyfinSession(activity, profile), Destination.HOME, headerTop = Tokens.PAGE_HEADER_TOP, rowsTop = Tokens.PAGE_ROWS_TOP) {
+    RowsPage(
+        activity,
+        JellyfinSession(activity, profile),
+        Destination.HOME,
+        headerTop = Tokens.HOME_SPOTLIGHT_HEADER_TOP,
+        rowsTop = Tokens.HOME_SPOTLIGHT_ROWS_TOP,
+    ) {
     private val cache = homeCacheFile(context, profile.id)
 
     /**
@@ -104,11 +113,20 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
         isFocusable = false
         setOnClickListener { activity.push(SettingsScreen(activity, session.profile.id, toUpdate = true)) }
     }
+    private val spotlightEyebrow = label(context, 12f, Tokens.accent, Fonts.bold(context)).apply {
+        this.text = string(R.string.home_new_arrivals)
+        letterSpacing = 0.08f
+        visibility = View.GONE
+    }
     private val updateCheck by lazy { UpdateCheck(context, Fetcher(context)) }
 
     init {
-        backdrop.frameFraction = Tokens.FRAME_W_HOME
+        backdrop.frameFraction = Tokens.HOME_SPOTLIGHT_FRAME_W
         backdrop.drifts = true
+        addOverPage(spotlightEyebrow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = context.dp(Tokens.CONTENT_START)
+            topMargin = context.dp(Tokens.HOME_SPOTLIGHT_EYEBROW_TOP)
+        })
         // Under the clock
         addOverPage(updatePill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END).apply {
             topMargin = context.dp(52)
@@ -268,8 +286,11 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
 
     /** A Rawkoon row's card is a TMDB title, which opens its own page, or the library item when it's there. */
     override fun card(item: MediaItem, landscape: Boolean, rowId: String) =
-        if (item.tmdb != null) {
-            Card(context, item, false, app.images, ::onFocused, { opener.open(it.item, preferLibrary = it.item.tmdb?.inLibrary == true) }, cardCaption(item)).withMenu()
+        if (rowId.startsWith("latest:")) {
+            // New arrivals get wide artwork on Home, so they read as the featured browse row.
+            Card(context, item, true, app.images, ::onFocused, { openTitle(it.item) }, cardCaption(item)).withMenu()
+        } else if (item.tmdb != null) {
+            Card(context, item, false, app.images, ::onFocused, { openTitle(it.item) }, cardCaption(item)).withMenu()
         } else {
             Card(context, item, landscape, app.images, ::onFocused, { openFromRow(it.item, rowId) }).withMenu(extras = { current -> rowEntries(current, rowId) })
         }
@@ -326,6 +347,11 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
     /** A TMDB card without a backdrop (a request) looks its title's up once focus rests, so it doesn't cost a call per card. */
     override fun onFocused(card: Card) {
         super.onFocused(card)
+        val latest = generateSequence(card.parent as? View) { it.parent as? View }
+            .filterIsInstance<Section>()
+            .firstOrNull()?.id
+            ?.startsWith("latest:") == true
+        showSpotlight(latest)
         backdropJob?.cancel()
         val item = card.item
         val tmdbId = item.tmdb?.id ?: return
@@ -350,6 +376,17 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
 
     override fun onRowsReplaced() {
         backdropJob?.cancel()
+        showSpotlight(false)
+    }
+
+    /** Shows or hides the new-arrivals eyebrow for the focused title. */
+    private fun showSpotlight(visible: Boolean) {
+        spotlightEyebrow.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    /** Opens [item]'s page, or its Rawkoon TMDB page when the library doesn't hold it. */
+    private fun openTitle(item: MediaItem) {
+        if (item.tmdb != null) opener.open(item, preferLibrary = item.tmdb.inLibrary) else openItem(item)
     }
 
     override fun destroy() {

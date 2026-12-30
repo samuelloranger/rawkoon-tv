@@ -7,10 +7,10 @@ import org.junit.Test
 
 class BackdropFrameTest {
     @Test
-    fun `home frame is three quarters of the width at 16 by 9`() {
-        val f = BackdropFrame.of(1920, 1080, Tokens.FRAME_W_HOME)
-        assertEquals(1440, f.w)
-        assertEquals(810, f.h)
+    fun `home hero frame is nine tenths of the width at 16 by 9`() {
+        val f = BackdropFrame.of(1920, 1080, Tokens.HOME_SPOTLIGHT_FRAME_W)
+        assertEquals(1728, f.w)
+        assertEquals(972, f.h)
     }
 
     @Test

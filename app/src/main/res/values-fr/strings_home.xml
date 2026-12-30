@@ -2,4 +2,5 @@
 <!-- Les rangées de l'accueil ajoutées après la première version ; voir values/strings_home.xml. -->
 <resources>
     <string name="home_recommended">Recommandé pour vous</string>
+    <string name="home_new_arrivals">NOUVEAUTÉS</string>
 </resources>

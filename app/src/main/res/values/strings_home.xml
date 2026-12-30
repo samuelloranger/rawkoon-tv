@@ -3,4 +3,5 @@
      than in strings.xml, so a row's title and its translations stay together. -->
 <resources>
     <string name="home_recommended">Recommended</string>
+    <string name="home_new_arrivals">JUST ADDED</string>
 </resources>
