@@ -39,11 +39,10 @@ object Tokens {
     const val PAGE_ROWS_TOP = ROWS_TOP - 6
     const val SEARCH_BAR_OFFSET = 58
 
-    /** Home's new-arrivals spotlight has room for its eyebrow and one clear action above the rows. */
+    /** Home's new-arrivals hero gives the eyebrow, title and overview room above the rows. */
     const val HOME_SPOTLIGHT_HEADER_TOP = 44
-    const val HOME_SPOTLIGHT_ROWS_TOP = 284
+    const val HOME_SPOTLIGHT_ROWS_TOP = 252
     const val HOME_SPOTLIGHT_EYEBROW_TOP = 18
-    const val HOME_SPOTLIGHT_ACTION_TOP = 210
     const val HOME_SPOTLIGHT_FRAME_W = 0.9f
 
     /** Room under a poster's art for its title and subtitle. */
