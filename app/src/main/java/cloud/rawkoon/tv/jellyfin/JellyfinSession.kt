@@ -104,9 +104,10 @@ class JellyfinSession(context: Context, val profile: Profile) {
     }
 
     /**
-     * The home rows: continue watching, next up, the account's suggestions, then the latest additions
-     * of each movie and show library, in the user's library order. Rows that come back empty are left
-     * out, and a row that fails is dropped on its own; the call only fails when every row did.
+     * The home rows: latest additions of each movie and show library, then continue watching, next
+     * up and the account's suggestions. Latest rows follow the user's library order. Rows that
+     * come back empty are left out, and a row that fails is dropped on its own; the call only fails
+     * when every row did.
      */
     suspend fun homeRows(fetch: HomeFetch = HomeFetch()): List<HomeRow> = withContext(Dispatchers.Default) { loadHomeRows(fetch) }
 
@@ -159,7 +160,9 @@ class JellyfinSession(context: Context, val profile: Profile) {
                 }.awaitAll()
             }
         }
-        val results = listOf(resume.await(), nextUp.await(), recommended.await()) + latest.await()
+        // Newly added titles are the reason most people open Home; put those rows first while
+        // keeping the configured order available to users who have arranged their own Home.
+        val results = latest.await() + listOf(resume.await(), nextUp.await(), recommended.await())
         val rows = results.mapNotNull { it.getOrNull() }
         if (rows.isEmpty()) results.firstNotNullOfOrNull { it.exceptionOrNull() }?.let { throw it }
         rows.filter { it.items.isNotEmpty() }

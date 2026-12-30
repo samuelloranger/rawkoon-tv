@@ -39,11 +39,14 @@ import cloud.rawkoon.tv.rawkoon.tmdbBackdrop
 import cloud.rawkoon.tv.ui.Card
 import cloud.rawkoon.tv.ui.CardMenu
 import cloud.rawkoon.tv.ui.Destination
+import cloud.rawkoon.tv.ui.Fonts
 import cloud.rawkoon.tv.ui.Icon
 import cloud.rawkoon.tv.ui.PillButton
+import cloud.rawkoon.tv.ui.Section
 import cloud.rawkoon.tv.ui.Tokens
 import cloud.rawkoon.tv.ui.cardCaption
 import cloud.rawkoon.tv.ui.dp
+import cloud.rawkoon.tv.ui.label
 import cloud.rawkoon.tv.update.InstallState
 import cloud.rawkoon.tv.update.Installer
 import cloud.rawkoon.tv.update.UpdateCheck
@@ -67,7 +70,13 @@ import kotlinx.coroutines.withTimeoutOrNull
  * opens at once and refreshes in place.
  */
 class HomeScreen(activity: MainActivity, profile: Profile) :
-    RowsPage(activity, JellyfinSession(activity, profile), Destination.HOME, headerTop = Tokens.PAGE_HEADER_TOP, rowsTop = Tokens.PAGE_ROWS_TOP) {
+    RowsPage(
+        activity,
+        JellyfinSession(activity, profile),
+        Destination.HOME,
+        headerTop = Tokens.HOME_SPOTLIGHT_HEADER_TOP,
+        rowsTop = Tokens.HOME_SPOTLIGHT_ROWS_TOP,
+    ) {
     private val cache = homeCacheFile(context, profile.id)
 
     /**
@@ -81,6 +90,8 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
     private var loadJob: Job? = null
     private var rawkoonJob: Job? = null
     private var backdropJob: Job? = null
+    private var spotlightItem: MediaItem? = null
+    private var spotlightRowId: String? = null
 
     /**
      * Backdrops looked up for TMDB cards focused before, by item id; "" for a title with none or
@@ -104,11 +115,28 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
         isFocusable = false
         setOnClickListener { activity.push(SettingsScreen(activity, session.profile.id, toUpdate = true)) }
     }
+    private val spotlightEyebrow = label(context, 12f, Tokens.accent, Fonts.bold(context)).apply {
+        this.text = string(R.string.home_new_arrivals)
+        letterSpacing = 0.08f
+        visibility = View.GONE
+    }
+    private val spotlightAction = PillButton(context, string(R.string.home_open_title), Icon.ARROW_RIGHT, primary = true).apply {
+        visibility = View.GONE
+        setOnClickListener { spotlightItem?.let(::openTitle) }
+    }
     private val updateCheck by lazy { UpdateCheck(context, Fetcher(context)) }
 
     init {
-        backdrop.frameFraction = Tokens.FRAME_W_HOME
+        backdrop.frameFraction = Tokens.HOME_SPOTLIGHT_FRAME_W
         backdrop.drifts = true
+        addOverPage(spotlightEyebrow, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = context.dp(Tokens.CONTENT_START)
+            topMargin = context.dp(Tokens.HOME_SPOTLIGHT_EYEBROW_TOP)
+        })
+        addOverPage(spotlightAction, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = context.dp(Tokens.CONTENT_START - Tokens.RING_INSET)
+            topMargin = context.dp(Tokens.HOME_SPOTLIGHT_ACTION_TOP)
+        })
         // Under the clock
         addOverPage(updatePill, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.END).apply {
             topMargin = context.dp(52)
@@ -268,8 +296,11 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
 
     /** A Rawkoon row's card is a TMDB title, which opens its own page, or the library item when it's there. */
     override fun card(item: MediaItem, landscape: Boolean, rowId: String) =
-        if (item.tmdb != null) {
-            Card(context, item, false, app.images, ::onFocused, { opener.open(it.item, preferLibrary = it.item.tmdb?.inLibrary == true) }, cardCaption(item)).withMenu()
+        if (rowId.startsWith("latest:")) {
+            // New arrivals get wide artwork on Home, so they read as the featured browse row.
+            Card(context, item, true, app.images, ::onFocused, { openTitle(it.item) }, cardCaption(item)).withMenu()
+        } else if (item.tmdb != null) {
+            Card(context, item, false, app.images, ::onFocused, { openTitle(it.item) }, cardCaption(item)).withMenu()
         } else {
             Card(context, item, landscape, app.images, ::onFocused, { openFromRow(it.item, rowId) }).withMenu(extras = { current -> rowEntries(current, rowId) })
         }
@@ -326,6 +357,13 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
     /** A TMDB card without a backdrop (a request) looks its title's up once focus rests, so it doesn't cost a call per card. */
     override fun onFocused(card: Card) {
         super.onFocused(card)
+        val rowId = generateSequence(card.parent as? View) { it.parent as? View }
+            .filterIsInstance<Section>()
+            .firstOrNull()?.id
+            ?.takeIf { it.startsWith("latest:") }
+        spotlightItem = card.item.takeIf { rowId != null }
+        spotlightRowId = rowId
+        showSpotlight(rowId != null)
         backdropJob?.cancel()
         val item = card.item
         val tmdbId = item.tmdb?.id ?: return
@@ -350,6 +388,27 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
 
     override fun onRowsReplaced() {
         backdropJob?.cancel()
+        // The spotlight action sits outside the rows: keep it and its title while it holds focus, so
+        // a refresh never hands focus to a card (and its header and clip) behind the user's back.
+        if (spotlightAction.hasFocus()) return
+        clearSpotlight()
+    }
+
+    /** Shows or hides the new-arrivals eyebrow and action for the focused title. */
+    private fun showSpotlight(visible: Boolean) {
+        spotlightEyebrow.visibility = if (visible) View.VISIBLE else View.GONE
+        spotlightAction.visibility = if (visible) View.VISIBLE else View.GONE
+    }
+
+    private fun clearSpotlight() {
+        spotlightItem = null
+        spotlightRowId = null
+        showSpotlight(false)
+    }
+
+    /** Opens [item]'s page, or its Rawkoon TMDB page when the library doesn't hold it. */
+    private fun openTitle(item: MediaItem) {
+        if (item.tmdb != null) opener.open(item, preferLibrary = item.tmdb.inLibrary) else openItem(item)
     }
 
     override fun destroy() {
@@ -366,22 +425,48 @@ class HomeScreen(activity: MainActivity, profile: Profile) :
     override fun onKey(event: KeyEvent): Boolean {
         if (event.action != KeyEvent.ACTION_DOWN) return false
         backdrop.holdDrift()
+        if (spotlightAction.hasFocus()) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> focusSpotlightItem()
+                KeyEvent.KEYCODE_DPAD_LEFT -> rail.activeItem()?.requestFocus()
+                KeyEvent.KEYCODE_DPAD_RIGHT -> Unit
+                KeyEvent.KEYCODE_DPAD_UP -> if (updatePill.visibility == View.VISIBLE) {
+                    updatePill.isFocusable = true
+                    updatePill.requestFocus()
+                }
+                else -> return false
+            }
+            return true
+        }
         if (updatePill.hasFocus()) {
             when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_DOWN -> leaveUpdatePill()
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (spotlightAction.visibility == View.VISIBLE) spotlightAction.requestFocus() else leaveUpdatePill()
                 KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> Unit
                 else -> return false
             }
             return true
         }
-        if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && updatePill.visibility == View.VISIBLE &&
-            rows.sections().firstOrNull()?.row?.hasFocus() == true
-        ) {
-            updatePill.isFocusable = true
-            updatePill.requestFocus()
-            return true
+        if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && rows.hasFocus()) {
+            val focused = rows.findFocus() as? Card
+            if (focused?.item?.id == spotlightItem?.id && spotlightAction.visibility == View.VISIBLE) {
+                spotlightAction.requestFocus()
+                return true
+            }
+            if (updatePill.visibility == View.VISIBLE && rows.sections().firstOrNull()?.row?.hasFocus() == true) {
+                updatePill.isFocusable = true
+                updatePill.requestFocus()
+                return true
+            }
         }
         return false
+    }
+
+    /** The spotlight action returns to the exact new title that supplied its artwork and details. */
+    private fun focusSpotlightItem() {
+        val id = spotlightItem?.id
+        val card = rows.sections().firstOrNull { it.id == spotlightRowId }
+            ?.row?.cards()?.filterIsInstance<Card>()?.firstOrNull { it.item.id == id }
+        (card ?: firstFocus())?.requestFocus()
     }
 
     /** Home keeps the header where it was when rows change under the rail. */

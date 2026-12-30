@@ -39,6 +39,13 @@ object Tokens {
     const val PAGE_ROWS_TOP = ROWS_TOP - 6
     const val SEARCH_BAR_OFFSET = 58
 
+    /** Home's new-arrivals spotlight has room for its eyebrow and one clear action above the rows. */
+    const val HOME_SPOTLIGHT_HEADER_TOP = 44
+    const val HOME_SPOTLIGHT_ROWS_TOP = 284
+    const val HOME_SPOTLIGHT_EYEBROW_TOP = 18
+    const val HOME_SPOTLIGHT_ACTION_TOP = 210
+    const val HOME_SPOTLIGHT_FRAME_W = 0.9f
+
     /** Room under a poster's art for its title and subtitle. */
     const val CAPTION_H = 38
 
@@ -108,8 +115,7 @@ object Tokens {
     /** A framed backdrop is darkened less: the header text sits on plain page colour beside it. */
     const val FRAME_DIM = 0.2f
 
-    /** The framed backdrop is 16:9, anchored top-right, as a fraction of the screen width: home and library grids. */
-    const val FRAME_W_HOME = 0.75f
+    /** The framed backdrop is 16:9, anchored top-right, as a fraction of the screen width: home's hero and library grids. */
     const val FRAME_W_GRID = 0.6f
 
     /** How far the frame's left and bottom edges fade into the page, as a fraction of its width and height. */
