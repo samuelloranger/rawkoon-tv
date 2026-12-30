@@ -34,7 +34,8 @@ fun sortDialog(context: Context, query: LibraryQuery, apply: (LibraryQuery) -> U
 /**
  * The filter choices: what to show (all, unwatched, favorites) and, under them, the genre, studio
  * and year the grid is narrowed to. Picking one of the last three opens its own list; [apply] takes
- * the query a choice leads to.
+ * the query a choice leads to. "All" means the whole library: it also drops genre, studio and
+ * year, and it is not checked while one of them still narrows the grid.
  */
 fun filterDialog(
     context: Context,
@@ -47,13 +48,20 @@ fun filterDialog(
     val filters = LibraryFilter.entries
     val any = context.getString(R.string.library_filter_any)
     val choices = buildList {
-        filters.forEach { filter -> add(context.getString(filterLabel(filter)) to { apply(query.copy(filter = filter)) }) }
+        filters.forEach { filter ->
+            add(context.getString(filterLabel(filter)) to {
+                apply(
+                    if (filter == LibraryFilter.ALL) query.copy(filter = filter, genre = null, studio = null, year = null)
+                    else query.copy(filter = filter)
+                )
+            })
+        }
         add(context.getString(R.string.library_filter_genre, query.genre ?: any) to openGenres)
         add(context.getString(R.string.library_filter_studio, query.studio?.name ?: any) to openStudios)
         add(context.getString(R.string.library_filter_year, query.year?.toString() ?: any) to openYears)
         if (query.hasBrowse) add(context.getString(R.string.library_filter_clear_browse) to { apply(query.copy(genre = null, studio = null, year = null)) })
     }
-    return ChoiceDialog(context, context.getString(R.string.library_filter_dialog), choices, selected = filters.indexOf(query.filter))
+    return ChoiceDialog(context, context.getString(R.string.library_filter_dialog), choices, selected = if (query.filter == LibraryFilter.ALL && query.hasBrowse) -1 else filters.indexOf(query.filter))
 }
 
 /** The genres the library holds, with "Any" first to drop the genre. */
